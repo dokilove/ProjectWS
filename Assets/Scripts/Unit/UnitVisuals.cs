@@ -16,6 +16,13 @@ public class UnitVisuals : MonoBehaviour
     [Header("VFX")]
     [SerializeField] private TrailRenderer evadeTrailRenderer;
 
+    [Tooltip("켜면 회피 꼬리를 코드에서 가늘고 은은한 스타일로 덮어씀 (끄면 프리팹의 TrailRenderer 설정 그대로)")]
+    [SerializeField] private bool styleEvadeTrail = true;
+    [Tooltip("꼬리 시작 두께 (끝으로 갈수록 0으로 가늘어짐)")]
+    [SerializeField] private float evadeTrailWidth = 0.3f;
+    [Tooltip("꼬리 색 (알파 = 시작 불투명도, 끝으로 갈수록 투명)")]
+    [SerializeField] private Color evadeTrailColor = new Color(0.8f, 1f, 0.85f, 0.35f);
+
     // --- Dependencies ---
     private Unit _unit;
 
@@ -48,6 +55,7 @@ public class UnitVisuals : MonoBehaviour
         if (evadeTrailRenderer != null)
         {
             evadeTrailRenderer.enabled = false;
+            if (styleEvadeTrail) ApplyEvadeTrailStyle();
         }
         if (meleeRangeVisualizer != null)
         {
@@ -57,6 +65,28 @@ public class UnitVisuals : MonoBehaviour
         {
             spreadAngleVisualizer.SetActive(false); // Ensure it's off by default
         }
+    }
+
+    /// <summary>
+    /// 회피 꼬리: 가늘게 시작해 끝으로 0까지 줄어들고, 반투명에서 완전 투명으로 사라지게 설정
+    /// </summary>
+    private void ApplyEvadeTrailStyle()
+    {
+        evadeTrailRenderer.widthMultiplier = evadeTrailWidth;
+        evadeTrailRenderer.widthCurve = new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(1f, 0f));
+
+        var gradient = new Gradient();
+        gradient.SetKeys(
+            new[] { new GradientColorKey(evadeTrailColor, 0f), new GradientColorKey(evadeTrailColor, 1f) },
+            new[] { new GradientAlphaKey(evadeTrailColor.a, 0f), new GradientAlphaKey(0f, 1f) });
+        evadeTrailRenderer.colorGradient = gradient;
+
+        evadeTrailRenderer.numCapVertices = 2;
+        evadeTrailRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+        // 정점 색(그라디언트 알파)을 그대로 쓰는 머티리얼로 교체 (기존 머티리얼은 진한 단색이라 그라디언트가 무시될 수 있음)
+        Material material = RuntimeMaterials.VertexColorUnlit;
+        if (material != null) evadeTrailRenderer.sharedMaterial = material;
     }
 
     private void Start()
@@ -195,22 +225,8 @@ public class UnitVisuals : MonoBehaviour
     public void UpdateLockOnRadiusVisualizer(float radius)
     {
         if (radiusVisualizer == null) return;
-
-        int segments = 36;
-        radiusVisualizer.positionCount = segments + 1;
-        radiusVisualizer.loop = true;
-        radiusVisualizer.useWorldSpace = false; // Assuming it's a child of the unit
-
-        float angle = 0f;
-        float angleStep = 360f / segments;
-
-        for (int i = 0; i <= segments; i++)
-        {
-            float x = Mathf.Sin(Mathf.Deg2Rad * angle) * radius;
-            float z = Mathf.Cos(Mathf.Deg2Rad * angle) * radius;
-            radiusVisualizer.SetPosition(i, new Vector3(x, 0.01f, z));
-            angle += angleStep;
-        }
+        // 바닥에 평평하게 눕힌 원 (카메라 정렬로 찌그러지던 문제 수정)
+        GroundRingUtility.Draw(radiusVisualizer, radius);
     }
 
     /// <summary>

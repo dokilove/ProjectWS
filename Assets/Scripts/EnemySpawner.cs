@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.AI;
 
 [System.Serializable]
 public struct SpawnableEnemy
@@ -33,9 +34,48 @@ public class EnemySpawner : MonoBehaviour
     [Header("Dependencies")]
     [SerializeField] private DayNightCycle dayNightCycle;
 
+    [Header("Activation (활성 반경)")]
+    [Tooltip("플레이어(또는 탑승 중인 차량)가 이 수평 거리 안에 있을 때만 스포너가 보충 생산하고, 적도 이 거리 안에서만 활동합니다. 0 이하면 거리와 무관하게 항상 활동")]
+    [SerializeField] private float activationRange = 100f;
+
     // --- State ---
     private float currentHealth;
-    private Dictionary<GameObject, List<GameObject>> enemyPool = new Dictionary<GameObject, List<GameObject>>();
+
+    // 이 스포너가 생성한 적 (풀 재사용으로 다른 스포너 소속이 되거나 죽으면 정리)
+    private readonly List<EnemyAI> ownedEnemies = new List<EnemyAI>();
+
+    /// <summary>
+    /// 현재 살아 있는 이 스포너 소속 적 수
+    /// </summary>
+    public int AliveCount
+    {
+        get
+        {
+            for (int i = ownedEnemies.Count - 1; i >= 0; i--)
+            {
+                EnemyAI e = ownedEnemies[i];
+                if (e == null || !e.gameObject.activeInHierarchy || e.OwnerSpawner != this)
+                {
+                    ownedEnemies.RemoveAt(i);
+                }
+            }
+            return ownedEnemies.Count;
+        }
+    }
+
+    private int MaxAlive => totemData != null ? Mathf.Max(0, totemData.maxAlive) : 20;
+
+    /// <summary>
+    /// 모든 스포너가 공유하는 적 풀 (프리팹별). 스포너가 많아도 적 오브젝트를 스포너 수만큼 미리 만들지 않음.
+    /// </summary>
+    private static readonly Dictionary<GameObject, List<GameObject>> s_sharedPool = new Dictionary<GameObject, List<GameObject>>();
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetSharedPool()
+    {
+        // Enter Play Mode 옵션으로 도메인 리로드를 끈 경우에도 이전 플레이의 파괴된 참조가 남지 않도록
+        s_sharedPool.Clear();
+    }
     private float totalSpawnWeight;
     private PhaseSpawnSettings defaultSettings; // Fallback settings
 
@@ -99,6 +139,8 @@ public class EnemySpawner : MonoBehaviour
             return;
         }
 
+        SpawnInitialGarrison();
+
         if (dayNightCycle == null)
         {
             dayNightCycle = FindFirstObjectByType<DayNightCycle>();
@@ -159,21 +201,46 @@ public class EnemySpawner : MonoBehaviour
         var enemies = ActiveSpawnableEnemies;
         if (enemies == null) return;
 
+        // 공유 풀을 initialPoolSize까지만 채움 (다른 스포너가 이미 채웠으면 추가 생성 없음)
         int poolCount = ActiveInitialPoolSize;
         foreach (SpawnableEnemy spawnable in enemies)
         {
             if (spawnable.prefab == null) continue;
-            if (enemyPool.ContainsKey(spawnable.prefab)) continue;
 
-            List<GameObject> pool = new List<GameObject>();
-            for (int i = 0; i < poolCount; i++)
+            List<GameObject> pool = GetSharedPool(spawnable.prefab);
+            pool.RemoveAll(e => e == null);
+            for (int i = pool.Count; i < poolCount; i++)
             {
                 GameObject enemy = Instantiate(spawnable.prefab);
                 enemy.SetActive(false);
                 pool.Add(enemy);
             }
-            enemyPool[spawnable.prefab] = pool;
         }
+    }
+
+    private static List<GameObject> GetSharedPool(GameObject prefab)
+    {
+        if (!s_sharedPool.TryGetValue(prefab, out List<GameObject> pool))
+        {
+            pool = new List<GameObject>();
+            s_sharedPool[prefab] = pool;
+        }
+        return pool;
+    }
+
+    /// <summary>
+    /// 플레이어가 활성 반경 안에 있는지 (플레이어가 없으면 false)
+    /// </summary>
+    private bool IsPlayerInActivationRange()
+    {
+        if (activationRange <= 0f) return true;
+
+        Transform player = PlayerPawnManager.ActivePlayerTransform;
+        if (player == null) return false;
+
+        Vector3 delta = player.position - transform.position;
+        delta.y = 0f;
+        return delta.sqrMagnitude <= activationRange * activationRange;
     }
 
     private void CalculateTotalWeight()
@@ -184,13 +251,18 @@ public class EnemySpawner : MonoBehaviour
 
     private GameObject GetEnemyFromPool(GameObject prefab)
     {
-        if (!enemyPool.TryGetValue(prefab, out List<GameObject> pool)) return null;
+        List<GameObject> pool = GetSharedPool(prefab);
 
         // LINQ(FirstOrDefault + 람다) 대신 단순 순회로 할당 제거
-        for (int i = 0; i < pool.Count; i++)
+        for (int i = pool.Count - 1; i >= 0; i--)
         {
             GameObject pooled = pool[i];
-            if (pooled != null && !pooled.activeInHierarchy)
+            if (pooled == null)
+            {
+                pool.RemoveAt(i); // 씬 전환 등으로 파괴된 항목 정리
+                continue;
+            }
+            if (!pooled.activeInHierarchy)
             {
                 return pooled;
             }
@@ -239,34 +311,106 @@ public class EnemySpawner : MonoBehaviour
 
     private IEnumerator SpawnEnemiesRoutine()
     {
+        // 보충 규칙:
+        // - 플레이어가 활성 반경 밖이면 대기 (스포너 휴면)
+        // - 소속 적이 maxAlive 미만으로 줄면, 현재 시간대 웨이브 설정(한 번에 enemiesPerWave마리, spawnIntervalInWave 간격)으로 보충
+        // - 보충 후 waveCooldown 동안 쉼
+        var pollWait = new WaitForSeconds(0.5f);
+
         while (!IsDead)
         {
-            // Get the settings for the current phase at the beginning of each wave
-            PhaseSpawnSettings currentSettings = GetCurrentPhaseSettings();
+            if (!IsPlayerInActivationRange() || AliveCount >= MaxAlive)
+            {
+                yield return pollWait;
+                continue;
+            }
 
-            for (int i = 0; i < currentSettings.enemiesPerWave; i++)
+            PhaseSpawnSettings currentSettings = GetCurrentPhaseSettings();
+            int toSpawn = Mathf.Min(currentSettings.enemiesPerWave, MaxAlive - AliveCount);
+
+            for (int i = 0; i < toSpawn; i++)
             {
                 if (IsDead) yield break;
 
-                while (EnemyManager.Instance != null &&
-                       EnemyManager.Instance.GetActiveEnemyCount() >= EnemyManager.Instance.MaxActiveEnemies)
-                {
-                    yield return new WaitForSeconds(1f);
-                }
+                // 보충 도중 플레이어가 멀어지거나 상한에 도달하면 중단
+                if (!IsPlayerInActivationRange() || AliveCount >= MaxAlive) break;
 
-                GameObject enemyPrefabToSpawn = GetRandomEnemyPrefab();
-                if (enemyPrefabToSpawn == null) continue;
-
-                GameObject enemy = GetEnemyFromPool(enemyPrefabToSpawn);
-                if (enemy == null) continue;
-
-                enemy.transform.position = transform.position;
-                enemy.SetActive(true);
+                SpawnOne();
 
                 yield return new WaitForSeconds(currentSettings.spawnIntervalInWave);
             }
 
             yield return new WaitForSeconds(currentSettings.waveCooldown);
         }
+    }
+
+    /// <summary>
+    /// 시작 시 스포너 주변에 기본 수비대를 배치합니다. (플레이어와 멀면 생성 직후 휴면)
+    /// </summary>
+    private void SpawnInitialGarrison()
+    {
+        Vector2Int range = totemData.initialGarrison;
+        int min = Mathf.Max(0, Mathf.Min(range.x, range.y));
+        int max = Mathf.Max(range.x, range.y);
+        int count = Mathf.Min(Random.Range(min, max + 1), MaxAlive);
+
+        for (int i = 0; i < count; i++)
+        {
+            SpawnOne();
+        }
+    }
+
+    /// <summary>
+    /// 적 하나를 스포너 주변 NavMesh 위에 생성하고 이 스포너 소속으로 등록합니다.
+    /// </summary>
+    private bool SpawnOne()
+    {
+        GameObject enemyPrefabToSpawn = GetRandomEnemyPrefab();
+        if (enemyPrefabToSpawn == null) return false;
+
+        GameObject enemy = GetEnemyFromPool(enemyPrefabToSpawn);
+        if (enemy == null) return false;
+
+        enemy.transform.SetPositionAndRotation(GetSpawnPosition(), Quaternion.Euler(0f, Random.Range(0f, 360f), 0f));
+
+        EnemyAI ai = enemy.GetComponent<EnemyAI>();
+        if (ai != null)
+        {
+            ai.AssignSpawner(this, activationRange);
+            ownedEnemies.Add(ai);
+        }
+
+        enemy.SetActive(true);
+        return true;
+    }
+
+    /// <summary>
+    /// 스포너 주변 링(spawnRadius) 안의 랜덤 지점을 NavMesh에 맞춰 반환 (토템 콜라이더 안에서 생성되지 않도록)
+    /// </summary>
+    private Vector3 GetSpawnPosition()
+    {
+        Vector2 radius = totemData != null ? totemData.spawnRadius : new Vector2(3f, 8f);
+        float minR = Mathf.Max(0f, Mathf.Min(radius.x, radius.y));
+        float maxR = Mathf.Max(radius.x, radius.y);
+
+        for (int attempt = 0; attempt < 6; attempt++)
+        {
+            Vector2 dir = Random.insideUnitCircle.normalized;
+            if (dir == Vector2.zero) dir = Vector2.right;
+            float r = Random.Range(minR, maxR);
+            Vector3 candidate = transform.position + new Vector3(dir.x, 0f, dir.y) * r;
+
+            if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 2f, NavMesh.AllAreas))
+            {
+                return hit.position;
+            }
+        }
+
+        // 주변에 NavMesh가 없으면 스포너 위치 근처에서 가장 가까운 NavMesh 지점
+        if (NavMesh.SamplePosition(transform.position, out NavMeshHit fallback, maxR + 5f, NavMesh.AllAreas))
+        {
+            return fallback.position;
+        }
+        return transform.position;
     }
 }

@@ -35,6 +35,15 @@ public class Unit : MonoBehaviour
     public string hitEffectPoolTag;
     public string justDodgeEffectPoolTag; // [MODIFIED] Name changed from guardEffectPoolTag
 
+    [Header("Just Dodge VFX")]
+    [Tooltip("켜면 풀 이펙트(justDodgeEffectPoolTag) 대신 절제된 링 + 작은 스파크 연출을 사용")]
+    [SerializeField] private bool useSubtleJustDodgeEffect = true;
+    [SerializeField] private Color justDodgeEffectColor = new Color(0.75f, 0.95f, 1f, 0.8f);
+    [SerializeField] private float justDodgeRingRadius = 2.2f;
+    [SerializeField] private float justDodgeRingDuration = 0.35f;
+    [SerializeField] private int justDodgeSparkCount = 6;
+    private float lastJustDodgeVfxTime = -1f;
+
     [Header("Just Dodge Settings")]
     [SerializeField] private float justDodgeWindow = 0.15f; // 저스트 회피 판정 시간
     [SerializeField] private float bulletTimeDuration = 2f;   // 불릿 타임 지속 시간
@@ -67,6 +76,12 @@ public class Unit : MonoBehaviour
         UnitWeaponSystem = GetComponent<UnitWeaponSystem>();
         UnitMeleeSystem = GetComponent<UnitMeleeSystem>();
         UnitVisuals = GetComponent<UnitVisuals>();
+
+        // 불릿 타임 잔상 (프리팹에 직접 붙여 값을 조절할 수 있고, 없으면 기본값으로 자동 추가)
+        if (GetComponent<AfterimageTrail>() == null)
+        {
+            gameObject.AddComponent<AfterimageTrail>();
+        }
 
         if (playerHealthData != null)
         {
@@ -187,8 +202,26 @@ public class Unit : MonoBehaviour
     // [NEW] 저스트 회피 성공 효과를 발동시키는 함수
     public void ActivateJustDodgeEffects()
     {
-        // [NEW] Play the visual effect for a successful just dodge
-        if (!string.IsNullOrEmpty(justDodgeEffectPoolTag) && EffectPoolManager.Instance != null)
+        // 저스트 회피 성공 연출 (트리거와 피격 판정이 같은 순간 둘 다 호출해도 한 번만 보이도록)
+        bool playVfx = Time.unscaledTime - lastJustDodgeVfxTime > 0.2f;
+        if (playVfx) lastJustDodgeVfxTime = Time.unscaledTime;
+
+        if (!playVfx)
+        {
+            // 연출 생략
+        }
+        else if (useSubtleJustDodgeEffect)
+        {
+            // 바닥에 얇은 링이 퍼지고, 몸통 높이에서 작은 스파크 몇 개 (불릿 타임 중이라 스파크는 느리게 흩어짐)
+            DodgeRingEffect.Play(transform.position, justDodgeEffectColor, 0.5f, justDodgeRingRadius, justDodgeRingDuration, 0.06f);
+            if (justDodgeSparkCount > 0)
+            {
+                Color sparkColor = justDodgeEffectColor;
+                sparkColor.a = 1f;
+                HitSparkEmitter.Play(transform.position + Vector3.up * 0.8f, Vector3.zero, justDodgeSparkCount, 5f, sparkColor, 0f, Color.clear);
+            }
+        }
+        else if (!string.IsNullOrEmpty(justDodgeEffectPoolTag) && EffectPoolManager.Instance != null)
         {
             EffectPoolManager.Instance.GetPooledObject(justDodgeEffectPoolTag, transform.position, Quaternion.identity);
         }

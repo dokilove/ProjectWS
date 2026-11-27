@@ -13,6 +13,7 @@ public class EnemyHealth : MonoBehaviour
     public string hitEffectPoolTag;
     private float currentHealth;
     private EnemyAI _enemyAI;
+    private EnemyHitFeedback _hitFeedback;
 
     private void Awake()
     {
@@ -20,6 +21,13 @@ public class EnemyHealth : MonoBehaviour
         if (_enemyAI == null)
         {
             _enemyAI = GetComponentInParent<EnemyAI>();
+        }
+
+        // 피격 연출: 프리팹에 직접 붙여 값을 조절할 수 있고, 없으면 기본값으로 자동 추가
+        _hitFeedback = GetComponent<EnemyHitFeedback>();
+        if (_hitFeedback == null)
+        {
+            _hitFeedback = gameObject.AddComponent<EnemyHitFeedback>();
         }
     }
 
@@ -37,8 +45,11 @@ public class EnemyHealth : MonoBehaviour
         }
     }
 
-    public void TakeDamage(float damage, float hitStunDuration = 0f)
+    /// <param name="hitDirection">타격 방향 (공격자 → 적). 피격 스파크/넉백 연출에 사용, 0이면 방향 없음</param>
+    public void TakeDamage(float damage, float hitStunDuration = 0f, Vector3 hitDirection = default)
     {
+        if (!gameObject.activeInHierarchy) return; // 같은 프레임에 이미 죽어 비활성화된 경우 중복 처리 방지
+
         currentHealth -= damage;
         CombatLog.Log($"{gameObject.name} took {damage} damage. Current health: {currentHealth}");
 
@@ -53,13 +64,22 @@ public class EnemyHealth : MonoBehaviour
             DamageIndicatorManager.Instance.ShowDamage(transform.position, (int)damage);
         }
 
-        if (currentHealth <= 0)
-        {
-            Die();
-        }
-        else if (_enemyAI != null && hitStunDuration > 0f)
+        bool isLethal = currentHealth <= 0;
+
+        if (!isLethal && _enemyAI != null && hitStunDuration > 0f)
         {
             _enemyAI.ApplyStun(hitStunDuration);
+        }
+
+        // 경직 적용 후 재생 (넉백이 경직 해제 타이밍과 맞물리도록)
+        if (_hitFeedback != null)
+        {
+            _hitFeedback.Play(hitDirection, isLethal);
+        }
+
+        if (isLethal)
+        {
+            Die();
         }
     }
 

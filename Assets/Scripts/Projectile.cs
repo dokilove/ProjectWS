@@ -510,7 +510,8 @@ public class Projectile : MonoBehaviour
         if (enemyHealth != null)
         {
             float stunDuration = data != null ? data.hitStunDuration : 0.1f;
-            enemyHealth.TakeDamage(_damage, stunDuration);
+            Vector3 hitDirection = isExplosion ? other.transform.position - explosionCenter : moveDirection;
+            enemyHealth.TakeDamage(_damage, stunDuration, hitDirection);
 
             // 폭발 시 넉백 적용
             if (isExplosion && data != null && data.explosionKnockback > 0f)

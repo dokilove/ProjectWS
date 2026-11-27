@@ -347,7 +347,8 @@ public class VehicleRamSystem : MonoBehaviour
         // 2. M (중형) 및 L (대형) 적 처리
         // 1. 적 피해량 계산 및 적용
         float finalEnemyDamage = baseRamDamage + (absSpeed * speedDamageMultiplier);
-        enemyHealth.TakeDamage(finalEnemyDamage, hitStunDuration);
+        Vector3 ramHitDirection = transform.forward * Mathf.Sign(currentSpeed);
+        enemyHealth.TakeDamage(finalEnemyDamage, hitStunDuration, ramHitDirection);
 
         // 2. 적 넉백 및 경직 처리
         EnemyAI enemyAI = enemyHealth.GetComponent<EnemyAI>();

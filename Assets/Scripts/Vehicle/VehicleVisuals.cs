@@ -319,20 +319,7 @@ public class VehicleVisuals : MonoBehaviour
     public void UpdateRadiusVisualizer(float radius)
     {
         if (radiusVisualizer == null) return;
-        int segments = 36;
-        radiusVisualizer.positionCount = segments + 1;
-        radiusVisualizer.loop = true;
-        radiusVisualizer.useWorldSpace = false;
-
-        float angle = 0f;
-        float angleStep = 360f / segments;
-
-        for (int i = 0; i <= segments; i++)
-        {
-            float x = Mathf.Sin(Mathf.Deg2Rad * angle) * radius;
-            float z = Mathf.Cos(Mathf.Deg2Rad * angle) * radius;
-            radiusVisualizer.SetPosition(i, new Vector3(x, 0.01f, z));
-            angle += angleStep;
-        }
+        // 바닥에 평평하게 눕힌 원 (카메라 정렬로 찌그러지던 문제 수정)
+        GroundRingUtility.Draw(radiusVisualizer, radius);
     }
 }

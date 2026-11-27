@@ -25,6 +25,16 @@ public class SpawnTotemData : ScriptableObject
     [Tooltip("이 스폰 토템이 생성할 적 프리팹 목록과 각 적의 스폰 가중치를 설정합니다.")]
     public List<SpawnableEnemy> spawnableEnemies = new List<SpawnableEnemy>();
 
+    [Header("Population (스포너별 적 유지 수)")]
+    [Tooltip("게임 시작 시 스포너 주변에 미리 배치할 적 수 (Min / Max)")]
+    public Vector2Int initialGarrison = new Vector2Int(4, 5);
+
+    [Tooltip("이 스포너가 동시에 유지하는 최대 적 수. 적이 죽어 줄어들면 웨이브 설정에 따라 이 수까지 보충")]
+    public int maxAlive = 20;
+
+    [Tooltip("스포너 중심에서 적을 생성할 거리 범위 (Min / Max)")]
+    public Vector2 spawnRadius = new Vector2(3f, 8f);
+
     [Header("Pooling Settings (오브젝트 풀 설정)")]
     [Tooltip("적 종류별 초기 풀 생성 개수")]
     public int initialPoolSize = 10;

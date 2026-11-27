@@ -19,8 +19,14 @@ public class EnemyAI : MonoBehaviour
     [Tooltip("타겟 재선정 및 경로 재계산 간격 (초). 낮을수록 반응이 빠르지만 부하가 큼")]
     [SerializeField] private float repathInterval = 0.2f;
 
-    [Tooltip("사격 가능 최대 수평 거리 (0 이하이면 거리 제한 없음 = 기존 동작)")]
-    [SerializeField] private float maxFireRange = 0f;
+    [Tooltip("사격 가능 최대 수평 거리 (0 이하이면 거리 제한 없음)")]
+    [SerializeField] private float maxFireRange = 25f;
+
+    [Tooltip("사격 전 총구→타겟 사이에 장애물이 있으면 쏘지 않음 (벽 뒤에서 쏘지 않고 다가오게)")]
+    [SerializeField] private bool requireLineOfSight = true;
+
+    [Tooltip("시야를 가리는 레이어 (0이면 Obstacle 레이어)")]
+    [SerializeField] private LayerMask lineOfSightBlockers;
 
     private Transform cachedTarget;
     private float nextRepathTime;
@@ -42,6 +48,11 @@ public class EnemyAI : MonoBehaviour
     public bool IsBeingPushed => pushCoroutine != null;
 
     /// <summary>
+    /// 경직/넉백을 받을 수 있는지 여부 (false = 슈퍼아머)
+    /// </summary>
+    public bool CanBeStunned => enemyData == null || enemyData.canBeStunned;
+
+    /// <summary>
     /// 발사 간격(초). WeaponData.fireRate는 다른 무기와 동일하게 "초당 발사 수"로 해석합니다.
     /// </summary>
     private float FireInterval => (weaponData != null && weaponData.fireRate > 0f) ? 1f / weaponData.fireRate : float.MaxValue;
@@ -50,6 +61,12 @@ public class EnemyAI : MonoBehaviour
     {
         agent = GetComponent<NavMeshAgent>();
         animator = GetComponentInChildren<Animator>();
+
+        if (lineOfSightBlockers.value == 0)
+        {
+            int obstacle = LayerMask.GetMask("Obstacle");
+            lineOfSightBlockers = obstacle != 0 ? obstacle : (1 << 13);
+        }
         if (enemyData != null)
         {
             agent.speed = enemyData.moveSpeed;
@@ -69,6 +86,16 @@ public class EnemyAI : MonoBehaviour
         {
             ResetStun();
         }
+
+        // 휴면 상태로 비활성화(사망/풀 반환)되면 컴포넌트를 되살려 둠 (재사용 시 에이전트가 꺼진 채 남지 않도록)
+        if (isDormant)
+        {
+            isDormant = false;
+            if (agent != null) agent.enabled = true;
+            if (animator != null) animator.enabled = true;
+        }
+        OwnerSpawner = null;
+        activationRange = 0f;
     }
 
     /// <summary>
@@ -202,8 +229,113 @@ public class EnemyAI : MonoBehaviour
         return PlayerPawnManager.ActivePlayerTransform;
     }
 
+    // ───────────── 휴면 (플레이어 활성 반경 밖에서는 활동 정지) ─────────────
+
+    /// <summary>
+    /// 이 적을 생성한 스포너 (스포너별 유지 수 계산용). 풀 재사용 시 새 스포너로 갱신됩니다.
+    /// </summary>
+    public EnemySpawner OwnerSpawner { get; private set; }
+
+    /// <summary>
+    /// 현재 휴면 상태인지 (이동/조준/사격/애니메이션 정지)
+    /// </summary>
+    public bool IsDormant => isDormant;
+
+    private float activationRange;      // 0 이하면 항상 활동
+    private bool isDormant;
+    private float nextDormancyCheckTime;
+    private const float DormancyCheckInterval = 0.5f;
+    private const float DormancyHysteresis = 10f; // 경계에서 깜빡이지 않도록 잠들 때는 이만큼 더 멀어져야 함
+
+    /// <summary>
+    /// 스포너가 적을 활성화하기 직전에 호출합니다.
+    /// </summary>
+    public void AssignSpawner(EnemySpawner owner, float range)
+    {
+        OwnerSpawner = owner;
+        activationRange = range;
+        nextDormancyCheckTime = 0f; // 활성화 직후 첫 프레임에 바로 판정
+    }
+
+    /// <summary>
+    /// 플레이어와의 거리로 휴면 여부를 갱신합니다. 휴면 중이면 true.
+    /// </summary>
+    private bool UpdateDormancy()
+    {
+        if (activationRange <= 0f)
+        {
+            if (isDormant) SetDormant(false);
+            return false;
+        }
+
+        if (Time.time < nextDormancyCheckTime) return isDormant;
+        nextDormancyCheckTime = Time.time + DormancyCheckInterval;
+
+        Transform player = PlayerPawnManager.ActivePlayerTransform;
+        bool shouldSleep;
+        if (player == null)
+        {
+            shouldSleep = true;
+        }
+        else
+        {
+            Vector3 delta = player.position - transform.position;
+            delta.y = 0f;
+            float range = isDormant ? activationRange : activationRange + DormancyHysteresis;
+            shouldSleep = delta.sqrMagnitude > range * range;
+        }
+
+        if (shouldSleep != isDormant) SetDormant(shouldSleep);
+        return isDormant;
+    }
+
+    private void SetDormant(bool dormant)
+    {
+        isDormant = dormant;
+
+        if (agent != null)
+        {
+            if (dormant)
+            {
+                if (agent.isActiveAndEnabled && agent.isOnNavMesh)
+                {
+                    agent.velocity = Vector3.zero;
+                    agent.ResetPath();
+                }
+                agent.enabled = false; // 회피/경로 계산 비용 제거
+            }
+            else
+            {
+                agent.enabled = true;
+            }
+        }
+
+        if (animator != null)
+        {
+            animator.enabled = !dormant;
+        }
+
+        if (dormant)
+        {
+            if (pushCoroutine != null)
+            {
+                StopCoroutine(pushCoroutine);
+                pushCoroutine = null;
+            }
+            cachedTarget = null;
+        }
+        else
+        {
+            nextRepathTime = 0f; // 깨어나면 바로 타겟/경로 갱신
+            RestoreAgentMovement();
+        }
+    }
+
     void Update()
     {
+        // 0. 휴면: 플레이어가 멀리 있으면 아무것도 하지 않음
+        if (UpdateDormancy()) return;
+
         // 1. 피격 경직 처리: 경직 중에는 이동, 조준, 사격 중단
         if (stunTimer > 0f)
         {
@@ -252,10 +384,37 @@ public class EnemyAI : MonoBehaviour
             bool inFireRange = maxFireRange <= 0f || targetDirection.sqrMagnitude <= maxFireRange * maxFireRange;
             if (inFireRange && weaponData != null && firePoint != null && Time.time >= lastFireTime + FireInterval)
             {
-                FireProjectile();
-                lastFireTime = Time.time;
+                if (HasLineOfSight(target))
+                {
+                    FireProjectile();
+                    lastFireTime = Time.time;
+                }
+                else
+                {
+                    // 가려져 있으면 0.25초 뒤 다시 검사 (매 프레임 레이캐스트 방지)
+                    lastFireTime = Time.time - FireInterval + 0.25f;
+                }
             }
         }
+    }
+
+    /// <summary>
+    /// 총구에서 타겟까지 장애물에 가려지지 않았는지 검사 (사격 가능한 순간에만 호출되므로 부하 적음)
+    /// </summary>
+    private bool HasLineOfSight(Transform target)
+    {
+        if (!requireLineOfSight) return true;
+
+        Vector3 origin = firePoint.position;
+        // 타겟 피벗(발밑)이 아닌 몸통 높이를 향해 검사 — 총구와 같은 높이로 맞춤
+        Vector3 targetPoint = target.position;
+        targetPoint.y = origin.y;
+
+        Vector3 delta = targetPoint - origin;
+        float distance = delta.magnitude;
+        if (distance < 0.01f) return true;
+
+        return !Physics.Raycast(origin, delta / distance, distance, lineOfSightBlockers, QueryTriggerInteraction.Ignore);
     }
 
     private void FireProjectile()

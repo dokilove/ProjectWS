@@ -771,7 +771,7 @@ public class UnitMeleeSystem : MonoBehaviour
         {
             if (_hitTargetsThisSwing.Add(enemyHealth))
             {
-                enemyHealth.TakeDamage(finalDamage, hitStunDuration);
+                enemyHealth.TakeDamage(finalDamage, hitStunDuration, enemyHealth.transform.position - transform.position);
             }
             return;
         }

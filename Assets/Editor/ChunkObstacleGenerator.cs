@@ -10,6 +10,8 @@ using UnityEngine;
 /// - 큐브는 템플릿의 RenderGroup/Walls 첫 번째 자식(벽)을 복제해 만들므로 머티리얼, 레이어(Obstacle), 콜라이더, Static 설정이 동일합니다.
 /// - 각 장애물은 회전을 고려한 바닥 외접원 + 최소 간격으로 겹침을 검사해 차량/적이 지나갈 통로를 보장합니다.
 /// - 청크 가장자리 여백을 두어 이웃 청크와의 경계가 막히지 않게 합니다.
+/// - 통로 보장: 청크 중앙을 가로지르는 십자 통로를 비워 네 변이 항상 서로 이어지게 합니다 (90도 회전해도 동일).
+/// - 청크 종류(Profile)별로 밀도/크기를 다르게 해서 종류별 하위 폴더에 생성합니다. (ChunkGridPlacer의 거리별 규칙에서 사용)
 /// - 같은 시드로 다시 생성하면 같은 결과가 나옵니다.
 /// 생성 후에는 씬의 NavMeshSurface를 다시 Bake 해야 합니다.
 /// </summary>
@@ -17,25 +19,49 @@ public class ChunkObstacleGenerator : EditorWindow
 {
     private const string DefaultTemplatePath = "Assets/Prefabs/Ground/Chunk_0_0.prefab";
 
+    /// <summary>
+    /// 청크 종류별 생성 설정 (예: Open = 전투용 넓은 공간, Dense = 빽빽한 장애 구간)
+    /// </summary>
+    [System.Serializable]
+    public class ChunkProfile
+    {
+        public string name = "Normal";
+        public bool enabled = true;
+        [Tooltip("이 종류로 만들 청크 개수")]
+        public int count = 10;
+        public Vector2Int obstacleCountRange = new Vector2Int(6, 12);
+        public Vector2 widthRange = new Vector2(2f, 10f);   // 로컬 X 크기
+        public Vector2 depthRange = new Vector2(2f, 10f);   // 로컬 Z 크기
+        public Vector2 heightRange = new Vector2(1.5f, 4f);
+        [Tooltip("장애물 사이 최소 통로 폭")]
+        public float minGap = 4f;
+        [Tooltip("청크 중앙에 비워 둘 반경 (0이면 사용 안 함)")]
+        public float centerClearRadius = 0f;
+        [Tooltip("스포너를 놓을 수 있는 자리(SpawnSocket) 개수")]
+        public int spawnSocketCount = 2;
+    }
+
     [SerializeField] private GameObject templatePrefab;
     [SerializeField] private string outputFolder = "Assets/Prefabs/Ground/Generated";
-    [SerializeField] private string namePrefix = "Chunk_Cube_";
+    [SerializeField] private string namePrefix = "Chunk_";
     [SerializeField] private int startIndex = 1;
-    [SerializeField] private int count = 10;
     [SerializeField] private int seed = 12345;
 
     [SerializeField] private float chunkSize = 80f;
-    [SerializeField] private Vector2Int obstacleCountRange = new Vector2Int(6, 12);
-    [SerializeField] private Vector2 widthRange = new Vector2(2f, 10f);   // 로컬 X 크기
-    [SerializeField] private Vector2 depthRange = new Vector2(2f, 10f);   // 로컬 Z 크기
-    [SerializeField] private Vector2 heightRange = new Vector2(1.5f, 4f);
     [SerializeField] private float rotationStep = 0f;                     // 0 = 자유 회전, 예: 15, 45, 90
     [SerializeField] private float edgeMargin = 6f;                       // 청크 가장자리에서 비워 둘 거리
-    [SerializeField] private float minGap = 4f;                           // 장애물 사이 최소 통로 폭
-    [SerializeField] private float centerClearRadius = 0f;                // 청크 중앙에 비워 둘 반경
     [SerializeField] private int maxAttemptsPerObstacle = 100;
 
+    [SerializeField] private bool guaranteeCorridors = true;
+    [SerializeField] private float corridorWidth = 10f;
+
+    [SerializeField] private float socketClearRadius = 3f;               // 소켓 주변 비움 반경 (스포너 크기 + 여유)
+    [SerializeField] private float socketMinDistance = 15f;              // 소켓끼리 최소 거리
+
+    [SerializeField] private List<ChunkProfile> profiles = CreateDefaultProfiles();
+
     private Vector2 scroll;
+    private SerializedObject serializedWindow;
 
     [MenuItem("Tools/Chunk/Random Cube Chunk Generator")]
     public static void ShowWindow()
@@ -43,11 +69,43 @@ public class ChunkObstacleGenerator : EditorWindow
         GetWindow<ChunkObstacleGenerator>("Cube Chunk Generator");
     }
 
+    private static List<ChunkProfile> CreateDefaultProfiles()
+    {
+        return new List<ChunkProfile>
+        {
+            new ChunkProfile
+            {
+                name = "Open", count = 6,
+                obstacleCountRange = new Vector2Int(2, 5),
+                widthRange = new Vector2(2f, 6f), depthRange = new Vector2(2f, 6f), heightRange = new Vector2(1.5f, 3f),
+                minGap = 6f, centerClearRadius = 18f, spawnSocketCount = 2
+            },
+            new ChunkProfile
+            {
+                name = "Normal", count = 10,
+                obstacleCountRange = new Vector2Int(6, 12),
+                widthRange = new Vector2(2f, 10f), depthRange = new Vector2(2f, 10f), heightRange = new Vector2(1.5f, 4f),
+                minGap = 4f, centerClearRadius = 0f, spawnSocketCount = 3
+            },
+            new ChunkProfile
+            {
+                name = "Dense", count = 6,
+                obstacleCountRange = new Vector2Int(16, 26),
+                widthRange = new Vector2(2f, 6f), depthRange = new Vector2(2f, 6f), heightRange = new Vector2(1.5f, 4.5f),
+                minGap = 3.5f, centerClearRadius = 0f, spawnSocketCount = 3
+            },
+        };
+    }
+
     private void OnEnable()
     {
         if (templatePrefab == null)
         {
             templatePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(DefaultTemplatePath);
+        }
+        if (profiles == null || profiles.Count == 0)
+        {
+            profiles = CreateDefaultProfiles();
         }
     }
 
@@ -57,10 +115,9 @@ public class ChunkObstacleGenerator : EditorWindow
 
         EditorGUILayout.LabelField("Output", EditorStyles.boldLabel);
         templatePrefab = (GameObject)EditorGUILayout.ObjectField("Template Prefab", templatePrefab, typeof(GameObject), false);
-        outputFolder = EditorGUILayout.TextField("Output Folder", outputFolder);
-        namePrefix = EditorGUILayout.TextField("Name Prefix", namePrefix);
+        outputFolder = EditorGUILayout.TextField(new GUIContent("Output Folder", "종류별로 하위 폴더(Output Folder/종류 이름)에 저장됩니다"), outputFolder);
+        namePrefix = EditorGUILayout.TextField(new GUIContent("Name Prefix", "파일 이름: Prefix + 종류 + _번호"), namePrefix);
         startIndex = EditorGUILayout.IntField("Start Index", startIndex);
-        count = Mathf.Max(1, EditorGUILayout.IntField("Count", count));
         using (new EditorGUILayout.HorizontalScope())
         {
             seed = EditorGUILayout.IntField("Seed", seed);
@@ -71,23 +128,41 @@ public class ChunkObstacleGenerator : EditorWindow
         }
 
         EditorGUILayout.Space();
-        EditorGUILayout.LabelField("Obstacles", EditorStyles.boldLabel);
+        EditorGUILayout.LabelField("Common", EditorStyles.boldLabel);
         chunkSize = EditorGUILayout.FloatField("Chunk Size", chunkSize);
-        obstacleCountRange = EditorGUILayout.Vector2IntField("Count (Min / Max)", obstacleCountRange);
-        widthRange = EditorGUILayout.Vector2Field("Width X (Min / Max)", widthRange);
-        depthRange = EditorGUILayout.Vector2Field("Depth Z (Min / Max)", depthRange);
-        heightRange = EditorGUILayout.Vector2Field("Height (Min / Max)", heightRange);
         rotationStep = EditorGUILayout.FloatField(new GUIContent("Rotation Step", "0이면 자유 회전, 예: 15 / 45 / 90도 단위로 스냅"), rotationStep);
-
-        EditorGUILayout.Space();
-        EditorGUILayout.LabelField("Spacing", EditorStyles.boldLabel);
         edgeMargin = EditorGUILayout.FloatField(new GUIContent("Edge Margin", "청크 가장자리에서 비워 둘 거리 (이웃 청크와의 통로)"), edgeMargin);
-        minGap = EditorGUILayout.FloatField(new GUIContent("Min Gap", "장애물 사이 최소 통로 폭 (차량 폭보다 넓게)"), minGap);
-        centerClearRadius = EditorGUILayout.FloatField(new GUIContent("Center Clear Radius", "청크 중앙에 비워 둘 반경 (0이면 사용 안 함)"), centerClearRadius);
         maxAttemptsPerObstacle = Mathf.Max(1, EditorGUILayout.IntField("Max Attempts / Obstacle", maxAttemptsPerObstacle));
 
         EditorGUILayout.Space();
-        EditorGUILayout.HelpBox("생성 후 씬에 배치한 다음, NavMeshSurface를 다시 Bake 해야 적이 새 장애물을 피해 다닙니다.", MessageType.Info);
+        EditorGUILayout.LabelField("Corridor Rule (통로 보장)", EditorStyles.boldLabel);
+        guaranteeCorridors = EditorGUILayout.Toggle(new GUIContent("Guarantee Corridors", "청크 중앙을 지나는 십자 통로를 비워, 네 변의 중앙이 항상 서로 이어지게 합니다"), guaranteeCorridors);
+        using (new EditorGUI.DisabledScope(!guaranteeCorridors))
+        {
+            corridorWidth = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Corridor Width", "통로 폭 (차량 폭보다 넉넉하게)"), corridorWidth));
+        }
+
+        EditorGUILayout.Space();
+        EditorGUILayout.LabelField("Spawn Sockets (스포너 자리)", EditorStyles.boldLabel);
+        socketClearRadius = Mathf.Max(0.5f, EditorGUILayout.FloatField(new GUIContent("Socket Clear Radius", "소켓 주변에 장애물이 없도록 비울 반경 (스포너 크기 + 여유)"), socketClearRadius));
+        socketMinDistance = Mathf.Max(0f, EditorGUILayout.FloatField(new GUIContent("Socket Min Distance", "같은 청크 안 소켓끼리 최소 거리"), socketMinDistance));
+        EditorGUILayout.HelpBox("소켓 개수는 Profile별 Spawn Socket Count로 정합니다. 소켓은 통로와 장애물을 피해 놓입니다.", MessageType.None);
+
+        EditorGUILayout.Space();
+        EditorGUILayout.LabelField("Chunk Profiles (종류별 밀도)", EditorStyles.boldLabel);
+        if (serializedWindow == null) serializedWindow = new SerializedObject(this);
+        serializedWindow.Update();
+        EditorGUILayout.PropertyField(serializedWindow.FindProperty(nameof(profiles)), true);
+        serializedWindow.ApplyModifiedProperties();
+        if (GUILayout.Button("Reset Profiles to Default"))
+        {
+            Undo.RecordObject(this, "Reset Chunk Profiles");
+            profiles = CreateDefaultProfiles();
+            serializedWindow.Update();
+        }
+
+        EditorGUILayout.Space();
+        EditorGUILayout.HelpBox("생성 후 Chunk Grid Placer로 배치한 다음, NavMeshSurface를 다시 Bake 해야 적이 새 장애물을 피해 다닙니다.", MessageType.Info);
 
         if (GUILayout.Button("Generate Chunk Prefabs", GUILayout.Height(30)))
         {
@@ -111,11 +186,40 @@ public class ChunkObstacleGenerator : EditorWindow
             return;
         }
 
+        // 생성 목록 (종류, 번호)
+        var jobs = new List<(int profileIndex, int index)>();
+        var usedNames = new HashSet<string>();
+        for (int p = 0; p < profiles.Count; p++)
+        {
+            ChunkProfile profile = profiles[p];
+            if (profile == null || !profile.enabled || profile.count <= 0) continue;
+            if (string.IsNullOrWhiteSpace(profile.name) || profile.name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                EditorUtility.DisplayDialog("Cube Chunk Generator", $"{p}번 Profile 이름이 비어 있거나 파일 이름으로 쓸 수 없습니다.", "OK");
+                return;
+            }
+            if (!usedNames.Add(profile.name))
+            {
+                EditorUtility.DisplayDialog("Cube Chunk Generator", $"Profile 이름 '{profile.name}'이(가) 중복됩니다.", "OK");
+                return;
+            }
+            for (int i = startIndex; i < startIndex + profile.count; i++)
+            {
+                jobs.Add((p, i));
+            }
+        }
+
+        if (jobs.Count == 0)
+        {
+            EditorUtility.DisplayDialog("Cube Chunk Generator", "생성할 Profile이 없습니다. (enabled / count 확인)", "OK");
+            return;
+        }
+
         // 덮어쓸 파일이 있으면 확인
         int existing = 0;
-        for (int i = startIndex; i < startIndex + count; i++)
+        foreach (var job in jobs)
         {
-            if (File.Exists(GetPrefabPath(i))) existing++;
+            if (File.Exists(GetPrefabPath(profiles[job.profileIndex], job.index))) existing++;
         }
         if (existing > 0 &&
             !EditorUtility.DisplayDialog("Cube Chunk Generator", $"이미 존재하는 프리팹 {existing}개를 덮어씁니다. 계속할까요?", "덮어쓰기", "취소"))
@@ -123,16 +227,23 @@ public class ChunkObstacleGenerator : EditorWindow
             return;
         }
 
-        EnsureFolder(outputFolder);
-
         int created = 0;
         int totalPlaced = 0;
+        int underfilled = 0;
         try
         {
-            for (int i = startIndex; i < startIndex + count; i++)
+            for (int j = 0; j < jobs.Count; j++)
             {
-                EditorUtility.DisplayProgressBar("Cube Chunk Generator", $"{namePrefix}{i}", (float)(i - startIndex) / count);
-                totalPlaced += GenerateOne(i, seed + i);
+                ChunkProfile profile = profiles[jobs[j].profileIndex];
+                int index = jobs[j].index;
+                EnsureFolder(GetProfileFolder(profile));
+                EditorUtility.DisplayProgressBar("Cube Chunk Generator", GetPrefabName(profile, index), (float)j / jobs.Count);
+
+                // 종류마다 다른 난수열 (같은 시드 + 같은 설정이면 같은 결과)
+                int chunkSeed = unchecked(seed + index * 7919 + StableHash(profile.name) * 104729);
+                int placed = GenerateOne(profile, index, chunkSeed, out int target);
+                totalPlaced += placed;
+                if (placed < target) underfilled++;
                 created++;
             }
         }
@@ -143,16 +254,39 @@ public class ChunkObstacleGenerator : EditorWindow
             AssetDatabase.Refresh();
         }
 
-        Debug.Log($"[ChunkObstacleGenerator] {created}개 청크 생성 완료 (장애물 총 {totalPlaced}개) → {outputFolder}");
+        Debug.Log($"[ChunkObstacleGenerator] {created}개 청크 생성 완료 (장애물 총 {totalPlaced}개) → {outputFolder}/<종류>");
+        if (underfilled > 0)
+        {
+            Debug.LogWarning($"[ChunkObstacleGenerator] {underfilled}개 청크는 공간이 부족해 목표 장애물 수를 다 채우지 못했습니다. (Min Gap / 통로 폭 / 크기 범위를 줄여 보세요)");
+        }
     }
 
-    private string GetPrefabPath(int index) => $"{outputFolder}/{namePrefix}{index}.prefab";
+    private string GetProfileFolder(ChunkProfile profile) => $"{outputFolder}/{profile.name}";
 
-    private int GenerateOne(int index, int chunkSeed)
+    private string GetPrefabName(ChunkProfile profile, int index) => $"{namePrefix}{profile.name}_{index}";
+
+    private string GetPrefabPath(ChunkProfile profile, int index) => $"{GetProfileFolder(profile)}/{GetPrefabName(profile, index)}.prefab";
+
+    /// <summary>
+    /// string.GetHashCode는 실행마다 달라질 수 있으므로 시드용 고정 해시 사용
+    /// </summary>
+    private static int StableHash(string text)
     {
+        unchecked
+        {
+            int hash = 23;
+            foreach (char c in text) hash = hash * 31 + c;
+            return hash;
+        }
+    }
+
+    private int GenerateOne(ChunkProfile profile, int index, int chunkSeed, out int targetCount)
+    {
+        targetCount = 0;
+
         // 프리팹 연결 없는 복사본으로 만들어야 템플릿의 기존 벽을 삭제할 수 있음
         GameObject instance = Instantiate(templatePrefab);
-        instance.name = $"{namePrefix}{index}";
+        instance.name = GetPrefabName(profile, index);
         int placed = 0;
 
         try
@@ -174,11 +308,9 @@ public class ChunkObstacleGenerator : EditorWindow
 
             // 첫 번째 기존 벽을 큐브 원본으로 사용 (머티리얼/레이어/콜라이더/Static 유지)
             GameObject obstacleSource = walls.childCount > 0 ? walls.GetChild(0).gameObject : null;
-            GameObject fallbackSource = null;
             if (obstacleSource == null)
             {
-                fallbackSource = CreateFallbackCube(walls.gameObject.layer);
-                obstacleSource = fallbackSource;
+                obstacleSource = CreateFallbackCube(walls.gameObject.layer);
             }
             obstacleSource.SetActive(false); // 원본은 복제 후 삭제
 
@@ -192,12 +324,23 @@ public class ChunkObstacleGenerator : EditorWindow
                 }
             }
 
-            placed = PlaceObstacles(walls, obstacleSource, new System.Random(chunkSeed));
+            var rng = new System.Random(chunkSeed);
+            List<PlacedObstacle> obstacles = PlaceObstacles(profile, walls, obstacleSource, rng, out targetCount);
+            placed = obstacles.Count;
 
             DestroyImmediate(obstacleSource);
 
+            // 템플릿에 이미 소켓이 있었다면 제거 후 새로 배치
+            Transform oldSockets = instance.transform.Find(SocketGroupName);
+            if (oldSockets != null) DestroyImmediate(oldSockets.gameObject);
+            int sockets = PlaceSpawnSockets(profile, instance.transform, obstacles, rng);
+            if (sockets < profile.spawnSocketCount)
+            {
+                Debug.LogWarning($"[ChunkObstacleGenerator] {instance.name}: 스포너 소켓 {profile.spawnSocketCount}개 중 {sockets}개만 배치했습니다. (빈 공간 부족)");
+            }
+
             TrySetTag(instance, "Chunk_Root");
-            PrefabUtility.SaveAsPrefabAsset(instance, GetPrefabPath(index));
+            PrefabUtility.SaveAsPrefabAsset(instance, GetPrefabPath(profile, index));
         }
         finally
         {
@@ -213,12 +356,64 @@ public class ChunkObstacleGenerator : EditorWindow
         public float radius; // 회전을 고려한 바닥 외접원 반지름
     }
 
-    private int PlaceObstacles(Transform parent, GameObject source, System.Random rng)
+    private const string SocketGroupName = "SpawnSockets";
+
+    /// <summary>
+    /// 장애물·통로·가장자리를 피한 빈 자리에 SpawnSocket을 배치합니다.
+    /// </summary>
+    private int PlaceSpawnSockets(ChunkProfile profile, Transform chunkRoot, List<PlacedObstacle> obstacles, System.Random rng)
+    {
+        if (profile.spawnSocketCount <= 0) return 0;
+
+        var group = new GameObject(SocketGroupName).transform;
+        group.SetParent(chunkRoot, false);
+
+        float half = chunkSize * 0.5f;
+        float limit = half - edgeMargin - socketClearRadius;
+        if (limit <= 0f) return 0;
+
+        var sockets = new List<Vector2>(profile.spawnSocketCount);
+        int maxAttempts = maxAttemptsPerObstacle * 2;
+
+        for (int n = 0; n < profile.spawnSocketCount; n++)
+        {
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                Vector2 center = new Vector2(Range(rng, -limit, limit), Range(rng, -limit, limit));
+
+                if (BlocksCorridor(center, socketClearRadius)) continue;
+                // 장애물 외접원과 겹치지 않게 (여유 1m)
+                if (Overlaps(obstacles, center, socketClearRadius, 1f)) continue;
+
+                bool tooClose = false;
+                for (int i = 0; i < sockets.Count; i++)
+                {
+                    if ((sockets[i] - center).sqrMagnitude < socketMinDistance * socketMinDistance)
+                    {
+                        tooClose = true;
+                        break;
+                    }
+                }
+                if (tooClose) continue;
+
+                sockets.Add(center);
+                var socketGO = new GameObject($"SpawnSocket ({sockets.Count - 1})");
+                socketGO.transform.SetParent(group, false);
+                socketGO.transform.localPosition = new Vector3(center.x, 0f, center.y);
+                socketGO.AddComponent<SpawnSocket>().clearRadius = socketClearRadius;
+                break;
+            }
+        }
+
+        return sockets.Count;
+    }
+
+    private List<PlacedObstacle> PlaceObstacles(ChunkProfile profile, Transform parent, GameObject source, System.Random rng, out int targetCount)
     {
         float half = chunkSize * 0.5f;
-        int minCount = Mathf.Max(0, Mathf.Min(obstacleCountRange.x, obstacleCountRange.y));
-        int maxCount = Mathf.Max(obstacleCountRange.x, obstacleCountRange.y);
-        int targetCount = rng.Next(minCount, maxCount + 1);
+        int minCount = Mathf.Max(0, Mathf.Min(profile.obstacleCountRange.x, profile.obstacleCountRange.y));
+        int maxCount = Mathf.Max(profile.obstacleCountRange.x, profile.obstacleCountRange.y);
+        targetCount = rng.Next(minCount, maxCount + 1);
 
         var placed = new List<PlacedObstacle>(targetCount);
 
@@ -226,9 +421,9 @@ public class ChunkObstacleGenerator : EditorWindow
         {
             for (int attempt = 0; attempt < maxAttemptsPerObstacle; attempt++)
             {
-                float width = Range(rng, widthRange);
-                float depth = Range(rng, depthRange);
-                float height = Range(rng, heightRange);
+                float width = Range(rng, profile.widthRange);
+                float depth = Range(rng, profile.depthRange);
+                float height = Range(rng, profile.heightRange);
                 float yaw = Range(rng, 0f, 360f);
                 if (rotationStep > 0f)
                 {
@@ -242,19 +437,30 @@ public class ChunkObstacleGenerator : EditorWindow
 
                 Vector2 center = new Vector2(Range(rng, -limit, limit), Range(rng, -limit, limit));
 
-                if (centerClearRadius > 0f && center.magnitude < centerClearRadius + radius) continue;
-                if (Overlaps(placed, center, radius)) continue;
+                if (profile.centerClearRadius > 0f && center.magnitude < profile.centerClearRadius + radius) continue;
+                if (BlocksCorridor(center, radius)) continue;
+                if (Overlaps(placed, center, radius, profile.minGap)) continue;
 
                 placed.Add(new PlacedObstacle { center = center, radius = radius });
-                CreateObstacle(parent, source, n, center, width, depth, height, yaw);
+                CreateObstacle(parent, source, placed.Count - 1, center, width, depth, height, yaw);
                 break;
             }
         }
 
-        return placed.Count;
+        return placed;
     }
 
-    private bool Overlaps(List<PlacedObstacle> placed, Vector2 center, float radius)
+    /// <summary>
+    /// 십자 통로(X축 띠 |z| &lt; w/2, Z축 띠 |x| &lt; w/2)를 침범하는지 검사
+    /// </summary>
+    private bool BlocksCorridor(Vector2 center, float radius)
+    {
+        if (!guaranteeCorridors || corridorWidth <= 0f) return false;
+        float halfWidth = corridorWidth * 0.5f + radius;
+        return Mathf.Abs(center.x) < halfWidth || Mathf.Abs(center.y) < halfWidth;
+    }
+
+    private static bool Overlaps(List<PlacedObstacle> placed, Vector2 center, float radius, float minGap)
     {
         for (int i = 0; i < placed.Count; i++)
         {
