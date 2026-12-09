@@ -53,6 +53,8 @@ public class EnemyHitFeedback : MonoBehaviour
         public Renderer renderer;
         public Material[] originalMaterials;
         public Material[] flashMaterials;
+        public Material[] originalWithOverlay; // 오버레이(실루엣 등)를 덧붙인 배열 (없으면 원본과 같음)
+        public Material[] flashWithOverlay;
         public Color[] originalColors;
         public int[] colorIds; // 머티리얼별 색상 속성 (-1이면 없음)
     }
@@ -64,6 +66,7 @@ public class EnemyHitFeedback : MonoBehaviour
 
     private float flashElapsed = -1f;  // < 0 이면 비활성
     private bool flashMaterialsApplied;
+    private Material[] overlayMaterials = System.Array.Empty<Material>();
     private bool propertyBlocksApplied;
     private float squashElapsed = -1f;
 
@@ -118,8 +121,62 @@ public class EnemyHitFeedback : MonoBehaviour
                     entry.originalColors[i] = Color.white;
                 }
             }
+            entry.originalWithOverlay = AppendOverlay(entry.originalMaterials, overlayMaterials);
+            entry.flashWithOverlay = AppendOverlay(entry.flashMaterials, overlayMaterials);
             entries.Add(entry);
         }
+    }
+
+    /// <summary>
+    /// 모든 메시 렌더러 끝에 덧붙일 머티리얼을 지정합니다. (null이면 제거)
+    /// 피격 번쩍임이 머티리얼 배열을 바꿔도 오버레이가 유지되도록 이 컴포넌트가 함께 관리합니다.
+    /// </summary>
+    public void SetOverlayMaterial(Material overlay)
+    {
+        SetOverlayMaterials(overlay != null ? new[] { overlay } : null);
+    }
+
+    /// <summary>
+    /// 모든 메시 렌더러 끝에 덧붙일 머티리얼 목록을 지정합니다. (null 또는 빈 배열이면 제거)
+    /// </summary>
+    public void SetOverlayMaterials(Material[] overlays)
+    {
+        if (overlays == null) overlays = System.Array.Empty<Material>();
+        if (SameMaterials(overlayMaterials, overlays)) return;
+        overlayMaterials = (Material[])overlays.Clone();
+        Material[] overlay = overlayMaterials;
+
+        for (int k = 0; k < entries.Count; k++)
+        {
+            RendererEntry e = entries[k];
+            e.originalWithOverlay = AppendOverlay(e.originalMaterials, overlay);
+            e.flashWithOverlay = AppendOverlay(e.flashMaterials, overlay);
+            entries[k] = e;
+
+            if (e.renderer != null)
+            {
+                e.renderer.sharedMaterials = flashMaterialsApplied ? e.flashWithOverlay : e.originalWithOverlay;
+            }
+        }
+    }
+
+    private static Material[] AppendOverlay(Material[] source, Material[] overlays)
+    {
+        if (overlays == null || overlays.Length == 0) return source;
+        var result = new Material[source.Length + overlays.Length];
+        System.Array.Copy(source, result, source.Length);
+        System.Array.Copy(overlays, 0, result, source.Length, overlays.Length);
+        return result;
+    }
+
+    private static bool SameMaterials(Material[] a, Material[] b)
+    {
+        if (a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++)
+        {
+            if (a[i] != b[i]) return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -174,7 +231,7 @@ public class EnemyHitFeedback : MonoBehaviour
         {
             foreach (var e in entries)
             {
-                if (e.renderer != null) e.renderer.sharedMaterials = e.flashMaterials;
+                if (e.renderer != null) e.renderer.sharedMaterials = e.flashWithOverlay;
             }
             flashMaterialsApplied = true;
         }
@@ -232,7 +289,7 @@ public class EnemyHitFeedback : MonoBehaviour
     {
         foreach (var e in entries)
         {
-            if (e.renderer != null) e.renderer.sharedMaterials = e.originalMaterials;
+            if (e.renderer != null) e.renderer.sharedMaterials = e.originalWithOverlay;
         }
         flashMaterialsApplied = false;
     }

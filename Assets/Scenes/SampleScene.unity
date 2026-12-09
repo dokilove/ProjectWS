@@ -6318,6 +6318,58 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 5154119440146931852, guid: 0ebff7a9da702eb449687116bbf4275d, type: 3}
   m_PrefabInstance: {fileID: 1301730688}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &1301957279
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1301957281}
+  - component: {fileID: 1301957280}
+  m_Layer: 0
+  m_Name: MiasmaHaze
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1301957280
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1301957279}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3a5fed91bd8b42843898f95e1f5d0ef5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::MiasmaHaze
+  radius: 100
+  maxAlpha: 0.8
+  density: 3
+  falloffPower: 1.3
+  blotchAmount: 0.6
+  color: {r: 0.05, g: 0.015, b: 0.08, a: 1}
+  heightAboveGround: 0.08
+  planeHalfSize: 150
+--- !u!4 &1301957281
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1301957279}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1001 &1308734074
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -11613,3 +11665,4 @@ SceneRoots:
   - {fileID: 1716338680}
   - {fileID: 84841148}
   - {fileID: 1407895129}
+  - {fileID: 1301957281}

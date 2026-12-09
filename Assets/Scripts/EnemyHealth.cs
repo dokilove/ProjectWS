@@ -71,6 +71,12 @@ public class EnemyHealth : MonoBehaviour
             _enemyAI.ApplyStun(hitStunDuration);
         }
 
+        // 피격 즉시 어그로 (대기/복귀 중이던 적이 맞으면 추격 시작 + 주변 아군 전파)
+        if (!isLethal && _enemyAI != null)
+        {
+            _enemyAI.NotifyDamaged();
+        }
+
         // 경직 적용 후 재생 (넉백이 경직 해제 타이밍과 맞물리도록)
         if (_hitFeedback != null)
         {

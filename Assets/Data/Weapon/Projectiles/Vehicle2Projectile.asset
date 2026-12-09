@@ -15,5 +15,12 @@ MonoBehaviour:
   damage: 300
   speed: 40
   lifespan: 2
+  showTrail: 1
+  trailTime: 0.07
+  trailStartWidth: 0.25
+  trailEndWidth: 0
+  trailStartColor: {r: 1, g: 0.95, b: 0.7, a: 1}
+  trailEndColor: {r: 1, g: 0.55, b: 0.15, a: 0}
+  trailMaterial: {fileID: 0}
   hitEffectPrefab: {fileID: 0}
   projectilePrefab: {fileID: 2819337062272718742, guid: baa9a1d97b9b4a848bd47b3b11ba7e0a, type: 3}

@@ -18,6 +18,8 @@ public class VehicleWeaponSystem : MonoBehaviour
     [Header("Auto Weapon Settings")]
     [SerializeField] private bool isAutoWeapon = false;
     [SerializeField] private LayerMask autoTargetLayer;
+    [Tooltip("자동 무기를 플레이어가 차량에서 내렸을 때(무인 상태)만 작동시킬지 여부")]
+    [SerializeField] private bool autoFireOnlyWhenUnmanned = true;
 
     // --- State ---
     private float nextFireTime = 0f;
@@ -111,6 +113,12 @@ public class VehicleWeaponSystem : MonoBehaviour
     {
         if (isAutoWeapon)
         {
+            // 플레이어가 탑승 중이면 자동 무기 정지 (내렸을 때만 차량이 스스로 공격)
+            if (autoFireOnlyWhenUnmanned && _vehicle != null && _vehicle.IsControlledByPlayer)
+            {
+                currentAutoTarget = null;
+                return;
+            }
             HandleAutoWeapon();
         }
     }
@@ -257,8 +265,8 @@ public class VehicleWeaponSystem : MonoBehaviour
 
     public bool CanFire(Transform aiTarget = null)
     {
-        // 플레이어가 탑승 중일 때는 '차량이 정차 중일 때만' 발사 허용 (이동 중일 때는 발사 불가)
-        if (_vehicle != null && _vehicle.IsControlledByPlayer && _vehicle.IsMoving)
+        // 탑승 여부와 상관없이 '차량이 정차 중일 때만' 발사 허용 (이동 중일 때는 발사 불가)
+        if (_vehicle != null && _vehicle.IsMoving)
         {
             return false;
         }

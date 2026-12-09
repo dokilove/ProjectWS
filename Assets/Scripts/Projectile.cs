@@ -206,6 +206,17 @@ public class Projectile : MonoBehaviour
         _trail.emitting = true;
     }
 
+    protected virtual void OnDisable()
+    {
+        // 착탄/수명 종료 등 어떤 경로로 비활성화되든 트레일을 잔상으로 남겨 잠깐 보였다가 사라지게
+        // (씬 언로드 중에는 생성하지 않음)
+        if (_trail != null && _trail.enabled && _trail.positionCount > 0 && gameObject.scene.isLoaded)
+        {
+            TrailAfterimage.Spawn(_trail, transform.position);
+            _trail.Clear();
+        }
+    }
+
     protected virtual void Update()
     {
         // 수명이 다하면 비활성화

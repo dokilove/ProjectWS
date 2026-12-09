@@ -38,6 +38,13 @@ public class EnemySpawner : MonoBehaviour
     [Tooltip("플레이어(또는 탑승 중인 차량)가 이 수평 거리 안에 있을 때만 스포너가 보충 생산하고, 적도 이 거리 안에서만 활동합니다. 0 이하면 거리와 무관하게 항상 활동")]
     [SerializeField] private float activationRange = 100f;
 
+    [Header("Squad (분대)")]
+    [Tooltip("소형(S) 적을 이 인원수의 분대로 묶어 함께 생성 (1 이하면 분대 없이 개별 생성)")]
+    [SerializeField] private int smallEnemySquadSize = 3;
+
+    [Tooltip("분대원 생성 시 리더 주변으로 퍼지는 반경")]
+    [SerializeField] private float squadSpawnSpread = 2f;
+
     // --- State ---
     private float currentHealth;
 
@@ -75,7 +82,9 @@ public class EnemySpawner : MonoBehaviour
     {
         // Enter Play Mode 옵션으로 도메인 리로드를 끈 경우에도 이전 플레이의 파괴된 참조가 남지 않도록
         s_sharedPool.Clear();
+        s_isSmallCache.Clear();
     }
+    private SpawnerMiasma miasma;
     private float totalSpawnWeight;
     private PhaseSpawnSettings defaultSettings; // Fallback settings
 
@@ -120,6 +129,11 @@ public class EnemySpawner : MonoBehaviour
         }
 
         currentHealth = MaxHealth;
+
+        // 토템에서 뿜어져 나오는 검은 안개 (프리팹에 직접 붙여 값을 조절할 수 있고, 없으면 기본값으로 자동 추가)
+        miasma = GetComponent<SpawnerMiasma>();
+        if (miasma == null) miasma = gameObject.AddComponent<SpawnerMiasma>();
+
         InitializePool();
         CalculateTotalWeight();
         // Create a default setting entry as a fallback
@@ -193,6 +207,10 @@ public class EnemySpawner : MonoBehaviour
         }
 
         StopAllCoroutines();
+
+        // 안개 발생원이 사라짐: 남은 안개는 토템에서 떨어져 서서히 흩어짐
+        if (miasma != null) miasma.Dissipate();
+
         gameObject.SetActive(false);
     }
 
@@ -328,14 +346,17 @@ public class EnemySpawner : MonoBehaviour
             PhaseSpawnSettings currentSettings = GetCurrentPhaseSettings();
             int toSpawn = Mathf.Min(currentSettings.enemiesPerWave, MaxAlive - AliveCount);
 
-            for (int i = 0; i < toSpawn; i++)
+            int spawnedInWave = 0;
+            while (spawnedInWave < toSpawn)
             {
                 if (IsDead) yield break;
 
                 // 보충 도중 플레이어가 멀어지거나 상한에 도달하면 중단
                 if (!IsPlayerInActivationRange() || AliveCount >= MaxAlive) break;
 
-                SpawnOne();
+                int n = SpawnOne();
+                if (n <= 0) break;
+                spawnedInWave += n;
 
                 yield return new WaitForSeconds(currentSettings.spawnIntervalInWave);
             }
@@ -354,34 +375,90 @@ public class EnemySpawner : MonoBehaviour
         int max = Mathf.Max(range.x, range.y);
         int count = Mathf.Min(Random.Range(min, max + 1), MaxAlive);
 
-        for (int i = 0; i < count; i++)
+        // 소형 적은 분대 단위로 생성되므로 목표 수를 약간 넘을 수 있음 (maxAlive는 넘지 않음)
+        int spawned = 0;
+        while (spawned < count && AliveCount < MaxAlive)
         {
-            SpawnOne();
+            int n = SpawnOne();
+            if (n <= 0) break;
+            spawned += n;
         }
     }
 
     /// <summary>
-    /// 적 하나를 스포너 주변 NavMesh 위에 생성하고 이 스포너 소속으로 등록합니다.
+    /// 랜덤 적 하나(소형이면 분대 하나)를 스포너 주변 NavMesh 위에 생성하고 이 스포너 소속으로 등록합니다.
+    /// 생성한 수를 반환합니다. (maxAlive를 넘지 않도록 분대 인원이 줄어들 수 있음)
     /// </summary>
-    private bool SpawnOne()
+    private int SpawnOne()
     {
         GameObject enemyPrefabToSpawn = GetRandomEnemyPrefab();
-        if (enemyPrefabToSpawn == null) return false;
+        if (enemyPrefabToSpawn == null) return 0;
 
-        GameObject enemy = GetEnemyFromPool(enemyPrefabToSpawn);
+        Vector3 center = GetSpawnPosition();
+        Quaternion rotation = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+
+        int squadSize = IsSmallEnemy(enemyPrefabToSpawn) ? Mathf.Min(smallEnemySquadSize, MaxAlive - AliveCount) : 1;
+        if (squadSize <= 1)
+        {
+            return SpawnEnemy(enemyPrefabToSpawn, center, rotation, null) ? 1 : 0;
+        }
+
+        // 분대: 첫 번째가 리더, 나머지는 리더 주변에 생성 (같은 방향을 바라봄)
+        EnemySquad squad = new EnemySquad();
+        int spawned = 0;
+        for (int i = 0; i < squadSize; i++)
+        {
+            Vector3 pos = i == 0 ? center : GetNearbyNavMeshPosition(center, squadSpawnSpread);
+            if (SpawnEnemy(enemyPrefabToSpawn, pos, rotation, squad)) spawned++;
+        }
+        return spawned;
+    }
+
+    private bool SpawnEnemy(GameObject prefab, Vector3 position, Quaternion rotation, EnemySquad squad)
+    {
+        GameObject enemy = GetEnemyFromPool(prefab);
         if (enemy == null) return false;
 
-        enemy.transform.SetPositionAndRotation(GetSpawnPosition(), Quaternion.Euler(0f, Random.Range(0f, 360f), 0f));
+        enemy.transform.SetPositionAndRotation(position, rotation);
 
         EnemyAI ai = enemy.GetComponent<EnemyAI>();
         if (ai != null)
         {
             ai.AssignSpawner(this, activationRange);
+            ai.JoinSquad(squad);
             ownedEnemies.Add(ai);
         }
 
         enemy.SetActive(true);
         return true;
+    }
+
+    // 프리팹별 소형 여부 캐시 (생성마다 GetComponent 방지)
+    private static readonly Dictionary<GameObject, bool> s_isSmallCache = new Dictionary<GameObject, bool>();
+
+    private static bool IsSmallEnemy(GameObject prefab)
+    {
+        if (!s_isSmallCache.TryGetValue(prefab, out bool small))
+        {
+            EnemyHealth health = prefab.GetComponentInChildren<EnemyHealth>(true);
+            small = health != null && health.Size == EnemySize.S;
+            s_isSmallCache[prefab] = small;
+        }
+        return small;
+    }
+
+    private static Vector3 GetNearbyNavMeshPosition(Vector3 center, float spread)
+    {
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            Vector2 offset = Random.insideUnitCircle * spread;
+            Vector3 candidate = center + new Vector3(offset.x, 0f, offset.y);
+            if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 1.5f, NavMesh.AllAreas))
+            {
+                return hit.position;
+            }
+        }
+        return center;
     }
 
     /// <summary>
