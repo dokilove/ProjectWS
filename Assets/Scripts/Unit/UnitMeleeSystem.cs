@@ -701,6 +701,9 @@ public class UnitMeleeSystem : MonoBehaviour
         if (forward.sqrMagnitude < 0.001f) forward = Vector3.forward;
         forward.Normalize();
 
+        // 휘두른 궤적대로 주변 검은 안개를 벰
+        MiasmaWake.AddSlash(shape, transform.position, forward, radius, angle, boxWidth, boxLength, forwardOffset);
+
         LayerMask targetMask = enemyLayerMask;
         if (canDestroyProjectiles)
         {

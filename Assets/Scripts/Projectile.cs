@@ -227,7 +227,14 @@ public class Projectile : MonoBehaviour
             return;
         }
 
+        Vector3 previousPosition = transform.position;
         Move(Time.deltaTime);
+
+        // 플레이어와 차량의 발사체는 지나간 자리의 검은 안개를 가름
+        if (gameObject.activeInHierarchy && IsPlayerSide())
+        {
+            MiasmaWake.AddTrail(previousPosition, transform.position);
+        }
     }
 
     protected virtual void OnLifespanExpired()
@@ -468,6 +475,7 @@ public class Projectile : MonoBehaviour
 
         // 2. 반경 내 피해 대상 판정
         float radius = data != null ? data.explosionRadius : 3.5f;
+        MiasmaWake.AddBlast(explosionCenter, radius); // 주변 검은 안개를 밀어냄
         int damageMask = targetLayer | playerLayers;
         int hitCount = Physics.OverlapSphereNonAlloc(explosionCenter, radius, s_explosionHits, damageMask, QueryTriggerInteraction.Collide);
 

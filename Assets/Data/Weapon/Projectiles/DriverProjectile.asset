@@ -22,8 +22,14 @@ MonoBehaviour:
   launchAngle: 60
   gravityMultiplier: 2
   showTrail: 1
+  trailTime: 0.35
+  trailStartWidth: 0.25
+  trailEndWidth: 0
+  trailStartColor: {r: 1, g: 0.85, b: 0.4, a: 0.9}
+  trailEndColor: {r: 1, g: 0.4, b: 0.1, a: 0}
+  trailMaterial: {fileID: 0}
   showTrajectoryPreview: 1
   isExplosive: 1
   explosionRadius: 3.5
   explosionKnockback: 2
-  explosionEffectPrefab: {fileID: 8460667080445658512, guid: a3e2c3406e02f2c4ba86cfb1604277bd, type: 3}
+  explosionEffectPrefab: {fileID: 4146617545057166730, guid: 11f815227b6103a419465751edef7535, type: 3}

@@ -15,7 +15,7 @@ MonoBehaviour:
   maxHealth: 300
   size: 2
   hitEffectPoolTag: hit01
-  destroyEffectPoolTag: hit01
+  destroyEffectPoolTag: totem_break
   phaseSettings:
   - phase: 0
     enemiesPerWave: 12
@@ -42,4 +42,7 @@ MonoBehaviour:
     weight: 4
   - prefab: {fileID: 7814139772003403061, guid: 925e72915691fc146ad8aec096a9e9c7, type: 3}
     weight: 1
+  initialGarrison: {x: 4, y: 5}
+  maxAlive: 20
+  spawnRadius: {x: 3, y: 8}
   initialPoolSize: 10

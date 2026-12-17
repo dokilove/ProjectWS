@@ -4990,17 +4990,20 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::EffectPoolManager
   effectPoolSetups:
   - tag: hit03
-    prefab: {fileID: 2955623459812423943, guid: f5507a8c6a22c404ab324980c4e8a11b, type: 3}
+    prefab: {fileID: 7739666384717921076, guid: ed06a1fd4339a5745b06303ddae2a9dc, type: 3}
     initialSize: 10
   - tag: hit01
-    prefab: {fileID: 7226583673155636401, guid: a2ab56839e1c9504ea9d141e95d0b16b, type: 3}
+    prefab: {fileID: 5766520541669989189, guid: 896f01ecaeb77774db3254c1de0eab93, type: 3}
     initialSize: 10
   - tag: hit02
-    prefab: {fileID: 5024009746357069194, guid: ec3f674830402cc45bce805cf6493db7, type: 3}
+    prefab: {fileID: 2904368909994972198, guid: f9f0dedd4806cfa4f9400aea9e867d6f, type: 3}
     initialSize: 10
   - tag: bullet_time
-    prefab: {fileID: 8460667080445658512, guid: a3e2c3406e02f2c4ba86cfb1604277bd, type: 3}
+    prefab: {fileID: 1761438437598019693, guid: e3d00a102012e6d459e756db3345024d, type: 3}
     initialSize: 3
+  - tag: totem_break
+    prefab: {fileID: 3833567537221550313, guid: 3c16c4442d22f7448ae041129bd45815, type: 3}
+    initialSize: 2
 --- !u!4 &898717888
 Transform:
   m_ObjectHideFlags: 0
@@ -6353,6 +6356,11 @@ MonoBehaviour:
   falloffPower: 1.3
   blotchAmount: 0.6
   color: {r: 0.05, g: 0.015, b: 0.08, a: 1}
+  highlightColor: {r: 0.17, g: 0.12, b: 0.215, a: 1}
+  fogHeight: 2
+  flowSpeed: 1
+  clearedRadius: 35
+  clearingTime: 2.5
   heightAboveGround: 0.08
   planeHalfSize: 150
 --- !u!4 &1301957281

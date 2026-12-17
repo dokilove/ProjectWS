@@ -311,6 +311,7 @@ public class VehicleRamSystem : MonoBehaviour
         }
 
         Vector3 impactPoint = other.ClosestPoint(transform.position);
+        MiasmaWake.AddRam(impactPoint); // 부딪힌 자리의 검은 안개를 밀어냄
         if (!string.IsNullOrEmpty(ramHitEffectPoolTag) && EffectPoolManager.Instance != null)
         {
             EffectPoolManager.Instance.GetPooledObject(ramHitEffectPoolTag, impactPoint, Quaternion.identity);
@@ -328,6 +329,7 @@ public class VehicleRamSystem : MonoBehaviour
             enemyHealth.Crush();
 
             Vector3 crushPoint = other.ClosestPoint(transform.position);
+            MiasmaWake.AddRam(crushPoint); // 부딪힌 자리의 검은 안개를 밀어냄
             string effectTag = !string.IsNullOrEmpty(crushEffectPoolTag) ? crushEffectPoolTag : ramHitEffectPoolTag;
             if (!string.IsNullOrEmpty(effectTag) && EffectPoolManager.Instance != null)
             {
@@ -399,6 +401,7 @@ public class VehicleRamSystem : MonoBehaviour
 
         // 5. 충돌 피격 이펙트 생성
         Vector3 impactPoint = other.ClosestPoint(transform.position);
+        MiasmaWake.AddRam(impactPoint); // 부딪힌 자리의 검은 안개를 밀어냄
         if (!string.IsNullOrEmpty(ramHitEffectPoolTag) && EffectPoolManager.Instance != null)
         {
             EffectPoolManager.Instance.GetPooledObject(ramHitEffectPoolTag, impactPoint, Quaternion.identity);
