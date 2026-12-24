@@ -17,6 +17,11 @@ public class UnitInput : MonoBehaviour
     private enum InputDeviceType { None, Gamepad, MouseKeyboard }
     private InputDeviceType lastUsedInputDevice = InputDeviceType.None;
 
+    /// <summary>
+    /// 마지막으로 사용한 입력 장치가 게임패드인지 여부 (버튼 안내 표시용)
+    /// </summary>
+    public bool IsUsingGamepad => lastUsedInputDevice == InputDeviceType.Gamepad;
+
     private int groundLayerMask;
     private Vector3? rangedAimPoint; // 이번 프레임 마우스 조준 지점 (발사 높이 평면 위)
 
