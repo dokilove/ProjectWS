@@ -1,0 +1,37 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3138866c06c14267b4ff238946ef212e, type: 3}
+  m_Name: BoarGore
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyAttackData
+  kind: 1
+  projectileData: {fileID: 0}
+  burstCount: 1
+  burstInterval: 0.12
+  spreadAngle: 0
+  meleeDamage: 20
+  vehicleDamage: 40
+  meleeAngle: 120
+  lungeDistance: 0.5
+  chargeSpeed: 14
+  chargeDistance: 22
+  wallGroggyTime: 2.5
+  minRange: 8
+  enragedHealthRatio: 0
+  enragedCooldown: 5
+  repeatHealthRatio: 0
+  repeatWindupTime: 0.6
+  engageRange: 2.5
+  maxRange: 2.5
+  windupTime: 0.5
+  aimLockTime: 0.15
+  recoveryTime: 0.7
+  cooldown: 2

@@ -280,6 +280,7 @@ public class UnitWeaponSystem : MonoBehaviour
                 {
                     Transform shooterRoot = _unit != null ? _unit.transform : transform.root;
                     projectile.Init(weaponData.projectileData, finalFireDirection, ownerLayer, finalDamage, null, shooterRoot);
+                    projectile.ThreatMultiplier = weaponData.threatMultiplier;
                 }
             }
         }
@@ -323,6 +324,7 @@ public class UnitWeaponSystem : MonoBehaviour
                 {
                     Transform shooterRoot = _unit != null ? _unit.transform : transform.root;
                     projectile.Init(weaponData.projectileData, fireDirection, _unit.gameObject.layer, finalDamage, null, shooterRoot);
+                    projectile.ThreatMultiplier = weaponData.threatMultiplier;
                 }
             }
         }

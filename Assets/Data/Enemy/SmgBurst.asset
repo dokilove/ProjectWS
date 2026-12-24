@@ -1,0 +1,28 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3138866c06c14267b4ff238946ef212e, type: 3}
+  m_Name: SmgBurst
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyAttackData
+  kind: 0
+  projectileData: {fileID: 11400000, guid: 94bedb3e21db6e14eb51a086f0d750d8, type: 2}
+  burstCount: 4
+  burstInterval: 0.12
+  spreadAngle: 12
+  meleeDamage: 12
+  meleeAngle: 90
+  lungeDistance: 1.5
+  engageRange: 7
+  maxRange: 10
+  windupTime: 0.4
+  aimLockTime: 0.1
+  recoveryTime: 1
+  cooldown: 2.5

@@ -35,4 +35,9 @@ public class WeaponData : ScriptableObject
 
     [Tooltip("재장전에 걸리는 시간 (초 단위)")]
     public float reloadTime = 1.5f;
+
+    [Header("어그로 (Threat)")]
+    [Tooltip("적이 공격자에게 돌아서는 계산에서 이 무기의 피해를 반영하는 비율 (1 = 전부, 0.5 = 절반, 0 = 어그로를 끌지 않음). 실제 피해는 그대로")]
+    [Range(0f, 1f)]
+    public float threatMultiplier = 1f;
 }

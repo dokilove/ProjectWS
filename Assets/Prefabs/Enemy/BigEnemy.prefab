@@ -272,7 +272,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyAI
   enemyData: {fileID: 11400000, guid: dd17089916dd18946aa7de39fcd0bbff, type: 2}
-  weaponData: {fileID: 11400000, guid: 02352d5ae03a3ff439524b5f0ac3f0f3, type: 2}
   firePoint: {fileID: 3881054714669389653}
 --- !u!114 &3667952314491578738
 MonoBehaviour:

@@ -1,0 +1,37 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3138866c06c14267b4ff238946ef212e, type: 3}
+  m_Name: BoarCharge
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyAttackData
+  kind: 2
+  projectileData: {fileID: 0}
+  burstCount: 1
+  burstInterval: 0.12
+  spreadAngle: 0
+  meleeDamage: 35
+  vehicleDamage: 80
+  meleeAngle: 90
+  lungeDistance: 1.5
+  chargeSpeed: 14
+  chargeDistance: 22
+  wallGroggyTime: 2.5
+  minRange: 8
+  enragedHealthRatio: 0.7
+  enragedCooldown: 5
+  repeatHealthRatio: 0.35
+  repeatWindupTime: 0.6
+  engageRange: 20
+  maxRange: 20
+  windupTime: 0.9
+  aimLockTime: 0.25
+  recoveryTime: 0.8
+  cooldown: 6

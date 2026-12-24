@@ -21,3 +21,4 @@ MonoBehaviour:
   projectilesPerShot: 1
   magazineSize: 1
   reloadTime: 5
+  threatMultiplier: 0.5

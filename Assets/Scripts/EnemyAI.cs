@@ -10,98 +10,38 @@ public class EnemyAI : MonoBehaviour
     /// Idle  : 스포너 주변에서 대기/배회. 감지 반경 안에 들어온 대상을 찾음
     /// Chase : 타겟 추격 및 교전 (사거리 + 시야 확보 시 멈춰서 사격, 아니면 접근)
     /// Return: 타겟을 놓치거나 너무 멀리 끌려가면 스포너로 복귀
+    /// Rout  : 지휘하던 알파가 죽어 잠시 멈췄다가 흩어져 도망감. 그동안 공격하거나 어그로가 끌리지 않음
     /// </summary>
-    public enum AIState { Idle, Chase, Return }
+    public enum AIState { Idle, Chase, Return, Rout }
+
+    /// <summary>
+    /// 교전(Chase) 중 공격 단계
+    /// Windup  : 멈춰서 예고. 끝나기 직전에 조준 방향을 고정. 경직되면 취소
+    /// Active  : 연사 또는 휘두르기. 경직되면 남은 연사 취소
+    /// Recovery: 공격(또는 취소) 후 이동/공격 불가
+    /// </summary>
+    public enum AttackPhase { None, Windup, Active, Recovery }
 
     [SerializeField] private EnemyData enemyData;
-    [SerializeField] private WeaponData weaponData; // Add WeaponData
     [SerializeField] private Transform firePoint; // Where projectiles will spawn
 
-    [Header("Targeting Settings")]
-    [Tooltip("생존 중인 차량이 있을 때 유닛보다 차량을 우선 공격할지 여부")]
-    [SerializeField] private bool prioritizeVehicle = true;
-
-    [Tooltip("차량 우선이어도 유닛까지 거리가 (차량 거리 × 이 비율)보다 가까우면 유닛을 노림. 0이면 항상 차량 우선")]
-    [Range(0f, 1f)]
-    [SerializeField] private float unitPreferDistanceRatio = 0.5f;
-
-    [Header("Detection (감지)")]
-    [Tooltip("대기 중 차량/플레이어 유닛을 감지하는 수평 반경")]
-    [SerializeField] private float detectionRange = 20f;
-
-    [Tooltip("감지에 시야(장애물 없음)가 필요한지 여부. 켜면 벽 뒤의 대상은 감지하지 못함")]
-    [SerializeField] private bool detectionRequiresLineOfSight = true;
-
-    [Tooltip("정면 기준 시야각 (도). 이 각도 밖의 대상은 감지하지 못함 (360이면 전방위)")]
-    [Range(10f, 360f)]
-    [SerializeField] private float viewAngle = 140f;
-
-    [Tooltip("이 거리 안이면 시야각과 상관없이 감지 (등 뒤로 바짝 다가온 경우). 장애물 시야 검사는 그대로 적용")]
-    [SerializeField] private float closeAwarenessRange = 6f;
-
-    [Tooltip("감지/피격 시 이 반경 안의 대기 중인 아군에게도 어그로를 전파 (0이면 전파 안 함)")]
-    [SerializeField] private float alertAlliesRadius = 12f;
-
-    [Header("Chase / Lose (추격·놓침)")]
-    [Tooltip("타겟과의 수평 거리가 이보다 멀어지면 놓치고 스포너로 복귀")]
-    [SerializeField] private float loseTargetRange = 40f;
-
-    [Tooltip("스포너(집)에서 이 거리 이상 끌려가면 추격을 포기하고 복귀 (0이면 제한 없음)")]
-    [SerializeField] private float leashRange = 60f;
-
-    [Header("Idle / Guard (대기·배회)")]
-    [Tooltip("대기 중 배회하는 스포너 기준 반경. 복귀 시 이 반경 안에 들어오면 대기로 전환")]
-    [SerializeField] private float guardRadius = 10f;
-
-    [Tooltip("배회 지점을 새로 고르는 간격 (초, 최소~최대 랜덤)")]
-    [SerializeField] private Vector2 idleWanderInterval = new Vector2(3f, 7f);
-
-    [Tooltip("대기/배회 중 이동 속도 배율")]
-    [Range(0.1f, 1f)]
-    [SerializeField] private float idleSpeedMultiplier = 0.4f;
-
-    [Header("Squad (분대)")]
-    [Tooltip("분대원이 리더 뒤에서 유지하는 대형 간격")]
-    [SerializeField] private float squadSpacing = 2f;
-
-    [Tooltip("리더와 이 거리 이상 벌어지면 분대원이 최고 속도로 따라붙음")]
-    [SerializeField] private float squadCatchUpDistance = 6f;
-
-    [Tooltip("교전 시 측면 추격조(리더 외 분대원)가 파고드는 타겟 기준 거리")]
-    [SerializeField] private float flankDistance = 8f;
-
-    [Tooltip("측면 추격조가 엄호조(리더)→타겟 축에서 벌어지는 각도 (도). 90이면 정확히 옆, 작을수록 엄호조 쪽")]
-    [Range(20f, 160f)]
-    [SerializeField] private float flankAngle = 80f;
-
-    [Header("Engagement (교전)")]
-    [Tooltip("교전 시작 거리 = 사거리 × 이 비율. 사거리 경계에서 멈춤/이동이 깜빡이지 않도록 약간 안쪽에서 멈춤")]
-    [Range(0.3f, 1f)]
-    [SerializeField] private float engageRangeRatio = 0.85f;
-
-    [Tooltip("타겟이 이 거리보다 가까우면 뒤로 물러나 거리를 유지 (0이면 물러나지 않음)")]
-    [SerializeField] private float keepAwayDistance = 0f;
-
-    [Header("Performance / Combat")]
+    [Header("Performance")]
     [Tooltip("타겟 재선정 및 경로 재계산 간격 (초). 낮을수록 반응이 빠르지만 부하가 큼")]
     [SerializeField] private float repathInterval = 0.2f;
-
-    [Tooltip("사격 가능 최대 수평 거리 (0 이하이면 거리 제한 없음)")]
-    [SerializeField] private float maxFireRange = 25f;
-
-    [Tooltip("사격 전 총구→타겟 사이에 장애물이 있으면 쏘지 않음 (벽 뒤에서 쏘지 않고 다가오게)")]
-    [SerializeField] private bool requireLineOfSight = true;
 
     [Tooltip("시야를 가리는 레이어 (0이면 Obstacle 레이어)")]
     [SerializeField] private LayerMask lineOfSightBlockers;
 
     // 활성 적 목록 (어그로 전파용)
     private static readonly List<EnemyAI> s_activeEnemies = new List<EnemyAI>();
+    public static IReadOnlyList<EnemyAI> ActiveEnemies => s_activeEnemies;
+    private static readonly List<EnemyAI> s_alphas = new List<EnemyAI>();
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics()
     {
         s_activeEnemies.Clear();
+        s_alphas.Clear();
     }
 
     private AIState state = AIState.Idle;
@@ -114,11 +54,46 @@ public class EnemyAI : MonoBehaviour
     private Vector3 fallbackHome;     // 스포너가 없을 때 사용할 집 위치 (활성화 위치)
     private float baseSpeed;
     private EnemySquad squad;
+    private EnemyAI commander;        // 지휘 중인 알파 (없으면 null)
+    private int roarsDone;
+    private Vector3 routDirection;
+    private float routFleeStartTime;
+    private float routEndTime;
 
     private NavMeshAgent agent;
     private Animator animator;
-    private float lastFireTime;
+    private AttackPhase attackPhase = AttackPhase.None;
+    private float attackPhaseTimer;   // 현재 단계의 남은 시간
+    private float windupDuration;
+    private float nextAttackTime;     // 모든 공격에 공통 (추격 시작 직후의 분산용)
+    private float[] attackReadyTimes; // 공격별 재사용 시각
+    private int attackIndex;          // 현재(마지막) 공격
+    private bool isAimLocked;
+    private Vector3 lockedAimDirection;
+    private int burstShotsLeft;
+    private float lungeRemaining;     // 휘두르며 더 전진할 거리
+    private bool unitWasInSwing;      // 조준 고정 후 플레이어가 휘두르기 범위 안에 있었는지 (저스트 회피 판정용)
+    private float nextSlotCheckTime;
+    private Transform targetColliderOwner;
+    private Collider targetCollider;  // 타겟 표면까지의 거리 계산용
+    private EnemyAttackTelegraph[] telegraphs; // 공격별 예고. 처음 쓸 때 생성
+    private EnemyAttackTelegraph telegraph;    // 현재 공격의 예고
+    private EnemyCharge charge;                // 돌진 공격이 있을 때만 생성
+    private bool isRepeatCharge;               // 연속 돌진의 두 번째인지
+    private EnemyHealth health;
+    private bool isGroggy;
+    private float nextRamGroggyTime;
+    private EnemyGroggyIndicator groggyIndicator;
+    private const float LungeDuration = 0.12f;
+    private static readonly Color RoarColor = new Color(0.62f, 0.25f, 0.9f, 0.9f);
     private float stunTimer = 0f;
+
+    // 위협 대응: 최근 받은 피해 기록과 현재 노리는 공격자
+    private struct DamageRecord { public Transform attacker; public float damage; public float time; }
+    private readonly List<DamageRecord> recentDamage = new List<DamageRecord>();
+    private Transform threat;
+    private float threatEndTime;
+
     private Coroutine pushCoroutine;
 
     /// <summary>
@@ -130,6 +105,11 @@ public class EnemyAI : MonoBehaviour
     /// 소속 분대 (없으면 null)
     /// </summary>
     public EnemySquad Squad => squad;
+
+    /// <summary>
+    /// 이 적을 지휘 중인 알파 (없으면 null)
+    /// </summary>
+    public EnemyAI Commander => commander;
 
     /// <summary>
     /// 분대에 속해 있고 리더가 아닌지 여부
@@ -155,6 +135,15 @@ public class EnemyAI : MonoBehaviour
     public bool IsStunned => stunTimer > 0f;
 
     /// <summary>
+    /// 기절 상태인지 여부 (벽 충돌, 차량 들이받기). 슈퍼아머인 적도 걸리며 받는 피해가 늘어남
+    /// </summary>
+    public bool IsGroggy => isGroggy;
+
+    public float DamageTakenMultiplier => isGroggy ? enemyData.groggyDamageMultiplier : 1f;
+
+    private EnemyAttackData CurrentAttack => enemyData.attacks[attackIndex];
+
+    /// <summary>
     /// 현재 밀려나는 중인지 여부
     /// </summary>
     public bool IsBeingPushed => pushCoroutine != null;
@@ -165,9 +154,9 @@ public class EnemyAI : MonoBehaviour
     public bool CanBeStunned => enemyData == null || enemyData.canBeStunned;
 
     /// <summary>
-    /// 발사 간격(초). WeaponData.fireRate는 다른 무기와 동일하게 "초당 발사 수"로 해석합니다.
+    /// 현재 공격 단계
     /// </summary>
-    private float FireInterval => (weaponData != null && weaponData.fireRate > 0f) ? 1f / weaponData.fireRate : float.MaxValue;
+    public AttackPhase CurrentAttackPhase => attackPhase;
 
     /// <summary>
     /// 대기/복귀 기준 위치 (소속 스포너, 없으면 활성화된 위치)
@@ -190,30 +179,43 @@ public class EnemyAI : MonoBehaviour
             int obstacle = LayerMask.GetMask("Obstacle");
             lineOfSightBlockers = obstacle != 0 ? obstacle : (1 << 13);
         }
-        if (enemyData != null && agent != null)
+        if (enemyData == null)
         {
-            agent.speed = enemyData.moveSpeed;
+            Debug.LogWarning($"EnemyAI: '{name}'에 EnemyData가 없어 기본값을 사용합니다.", this);
+            enemyData = ScriptableObject.CreateInstance<EnemyData>();
         }
+        if (agent != null) agent.speed = enemyData.moveSpeed;
         baseSpeed = agent != null ? agent.speed : 3.5f;
-        if (weaponData != null)
+
+        health = GetComponent<EnemyHealth>();
+        attackReadyTimes = new float[enemyData.attacks.Length];
+        telegraphs = new EnemyAttackTelegraph[enemyData.attacks.Length];
+        foreach (EnemyAttackData attack in enemyData.attacks)
         {
-            lastFireTime = -FireInterval; // Allow immediate firing
+            if (attack != null && attack.IsCharge && charge == null) charge = new EnemyCharge(this, agent, lineOfSightBlockers);
         }
     }
 
     private void OnEnable()
     {
         if (!s_activeEnemies.Contains(this)) s_activeEnemies.Add(this);
+        if (enemyData.isAlpha && !s_alphas.Contains(this)) s_alphas.Add(this);
+        roarsDone = 0;
 
         fallbackHome = transform.position;
+        System.Array.Clear(attackReadyTimes, 0, attackReadyTimes.Length);
+        nextRamGroggyTime = 0f;
         // 생성 직후 모두 같은 프레임에 배회를 시작하지 않도록 분산
-        nextWanderTime = Time.time + Random.Range(0.5f, Mathf.Max(0.5f, idleWanderInterval.y));
+        nextWanderTime = Time.time + Random.Range(0.5f, Mathf.Max(0.5f, enemyData.idleWanderInterval.y));
         EnterState(AIState.Idle);
     }
 
     private void OnDisable()
     {
         s_activeEnemies.Remove(this);
+        s_alphas.Remove(this);
+        commander = null;
+        CancelAttack();
         JoinSquad(null); // 죽거나 풀로 돌아가면 분대에서 빠짐 (남은 인원 중 다음 순서가 리더)
 
         // 비활성화 시 코루틴은 자동으로 중단되므로 상태 플래그도 함께 정리 (풀 재사용 대비)
@@ -223,6 +225,7 @@ public class EnemyAI : MonoBehaviour
         isHoldingPosition = false;
         ignoreDetectionUntilHome = false;
         cachedLineOfSight = false;
+        ClearThreat();
         if (agent != null) agent.speed = baseSpeed;
         if (stunTimer > 0f)
         {
@@ -253,6 +256,44 @@ public class EnemyAI : MonoBehaviour
 
         if (duration <= 0f) return;
 
+        StartStun(duration);
+        InterruptAttack();
+    }
+
+    /// <summary>
+    /// 기절시킵니다. 경직 면역과 상관없이 걸리고, 공격은 회복 단계 없이 취소됩니다.
+    /// </summary>
+    private void StartGroggy(float duration)
+    {
+        if (duration <= 0f) return;
+
+        if (attackPhase == AttackPhase.Windup) StartCooldown(); // 준비만 하다 끊긴 공격도 바로 다시 쓰지 못하게
+        CancelAttack();
+        StartStun(duration);
+
+        isGroggy = true;
+        if (groggyIndicator == null)
+        {
+            Vector3 size = transform.lossyScale;
+            groggyIndicator = EnemyGroggyIndicator.Create(transform, size.y * 0.5f + 0.8f, Mathf.Max(size.x, size.z) * 0.4f);
+        }
+        groggyIndicator.gameObject.SetActive(true);
+    }
+
+    /// <summary>
+    /// 차량이 들이받았을 때 호출됩니다. 충분히 빠르면 기절합니다.
+    /// </summary>
+    public void NotifyRammed(float speed)
+    {
+        if (!isActiveAndEnabled || isDormant || enemyData.ramGroggyTime <= 0f) return;
+        if (speed < enemyData.ramGroggyMinSpeed || Time.time < nextRamGroggyTime || isGroggy) return;
+
+        nextRamGroggyTime = Time.time + enemyData.ramGroggyCooldown;
+        StartGroggy(enemyData.ramGroggyTime);
+    }
+
+    private void StartStun(float duration)
+    {
         // 경직 시작 시 에이전트 정지 및 애니메이션 일시정지
         if (stunTimer <= 0f)
         {
@@ -270,12 +311,6 @@ public class EnemyAI : MonoBehaviour
 
         // 경직 지속시간 갱신 (남은 시간과 새 경직 시간 중 더 큰 값으로 유지)
         stunTimer = Mathf.Max(stunTimer, duration);
-
-        // 경직 종료 즉시 기습 사격 방지를 위한 쿨타임 미세 지연 (최소 0.2초 여유)
-        if (weaponData != null && Time.time >= lastFireTime + FireInterval)
-        {
-            lastFireTime = Time.time - FireInterval + 0.2f;
-        }
     }
 
     /// <summary>
@@ -298,6 +333,7 @@ public class EnemyAI : MonoBehaviour
     /// </summary>
     public void ApplySmoothPush(Vector3 pushVector, float duration)
     {
+        if (!CanBeStunned) return; // 슈퍼아머
         if (agent == null || !agent.isActiveAndEnabled || !agent.isOnNavMesh) return;
 
         if (pushCoroutine != null)
@@ -343,6 +379,8 @@ public class EnemyAI : MonoBehaviour
     private void ResetStun()
     {
         stunTimer = 0f;
+        isGroggy = false;
+        if (groggyIndicator != null) groggyIndicator.gameObject.SetActive(false);
 
         if (animator != null)
         {
@@ -394,10 +432,10 @@ public class EnemyAI : MonoBehaviour
 
         if (vehicle != null && unit != null)
         {
-            if (prioritizeVehicle)
+            if (enemyData.prioritizeVehicle)
             {
                 // 거리 비율 비교 (제곱 거리이므로 비율도 제곱)
-                float ratioSqr = unitPreferDistanceRatio * unitPreferDistanceRatio;
+                float ratioSqr = enemyData.unitPreferDistanceRatio * enemyData.unitPreferDistanceRatio;
                 return unitSqr < vehicleSqr * ratioSqr ? unit : vehicle.transform;
             }
             return unitSqr <= vehicleSqr ? unit : vehicle.transform;
@@ -407,7 +445,7 @@ public class EnemyAI : MonoBehaviour
 
         // 그 밖의 플레이어 조종 대상 (Vehicle 컴포넌트가 아닌 IVehicle 등)
         Transform player = PlayerPawnManager.ActivePlayerTransform;
-        if (player != null && player.gameObject.activeInHierarchy)
+        if (IsTargetValid(player))
         {
             float d = HorizontalSqrDistance(pos, player.position);
             if (d <= maxSqr && (!requireVisible || CanSee(player, d)))
@@ -423,18 +461,18 @@ public class EnemyAI : MonoBehaviour
     /// </summary>
     private bool CanSee(Transform target, float horizontalSqrDistance)
     {
-        bool close = closeAwarenessRange > 0f && horizontalSqrDistance <= closeAwarenessRange * closeAwarenessRange;
-        if (!close && viewAngle < 360f)
+        bool close = enemyData.closeAwarenessRange > 0f && horizontalSqrDistance <= enemyData.closeAwarenessRange * enemyData.closeAwarenessRange;
+        if (!close && enemyData.viewAngle < 360f)
         {
             Vector3 dir = target.position - transform.position;
             dir.y = 0f;
-            if (dir.sqrMagnitude > 0.001f && Vector3.Angle(transform.forward, dir) > viewAngle * 0.5f)
+            if (dir.sqrMagnitude > 0.001f && Vector3.Angle(transform.forward, dir) > enemyData.viewAngle * 0.5f)
             {
                 return false;
             }
         }
 
-        return !detectionRequiresLineOfSight || HasLineOfSight(target, true);
+        return !enemyData.detectionRequiresLineOfSight || HasLineOfSight(target, true);
     }
 
     private static float HorizontalSqrDistance(Vector3 a, Vector3 b)
@@ -455,15 +493,16 @@ public class EnemyAI : MonoBehaviour
     // ───────────── 어그로 (피격/전파) ─────────────
 
     /// <summary>
-    /// 피격 시 호출됩니다. 대기/복귀 중이면 즉시 가장 적절한 대상으로 추격을 시작하고 주변 아군에게 전파합니다.
+    /// 피격 시 호출됩니다. 위협적인 피해면 공격자를 노리고,
+    /// 대기/복귀 중이면 즉시 추격을 시작하며 주변 아군에게 전파합니다.
     /// </summary>
-    public void NotifyDamaged()
+    public void NotifyDamaged(Transform attacker, float damage)
     {
-        if (isDormant || !isActiveAndEnabled) return;
-        if (state == AIState.Chase && IsTargetValid(cachedTarget)) return;
+        if (isDormant || !isActiveAndEnabled || state == AIState.Rout) return;
+        RecordDamage(attacker, damage);
+        if (state == AIState.Chase && IsTargetValid(cachedTarget)) return; // 타겟 전환은 TickChase에서 처리
 
-        // 공격자를 알 수 없으므로 거리 제한 없이 가장 적절한 대상을 노림
-        Transform target = SelectTarget(Mathf.Infinity);
+        Transform target = SelectChaseTarget(Mathf.Infinity);
         if (target != null)
         {
             Aggro(target, true);
@@ -471,11 +510,196 @@ public class EnemyAI : MonoBehaviour
     }
 
     /// <summary>
+    /// 공격자별로 최근 피해를 합산해, 기준을 넘으면 그 공격자를 위협 대상으로 삼습니다.
+    /// </summary>
+    private void RecordDamage(Transform attacker, float damage)
+    {
+        if (attacker == null || damage <= 0f || enemyData.threatDamageRatio <= 0f) return;
+
+        float oldest = Time.time - enemyData.threatWindow;
+        for (int i = recentDamage.Count - 1; i >= 0; i--)
+        {
+            if (recentDamage[i].time < oldest) recentDamage.RemoveAt(i);
+        }
+        recentDamage.Add(new DamageRecord { attacker = attacker, damage = damage, time = Time.time });
+
+        float total = RecentDamageFrom(attacker);
+        if (total < enemyData.maxHealth * enemyData.threatDamageRatio) return;
+
+        // 이미 다른 대상에게 돌아섰다면 더 큰 피해를 준 쪽만 노림 (차량과 유닛 사이를 오락가락하지 않도록)
+        if (attacker != threat && HasThreat(Mathf.Infinity) && total <= RecentDamageFrom(threat)) return;
+
+        if (attacker != threat) nextRepathTime = 0f; // 다음 갱신을 기다리지 않고 바로 돌아섬
+        threat = attacker;
+        threatEndTime = Time.time + enemyData.threatDuration;
+    }
+
+    private float RecentDamageFrom(Transform attacker)
+    {
+        float total = 0f;
+        for (int i = 0; i < recentDamage.Count; i++)
+        {
+            if (recentDamage[i].attacker == attacker) total += recentDamage[i].damage;
+        }
+        return total;
+    }
+
+    private bool HasThreat(float maxRange)
+    {
+        return Time.time < threatEndTime && IsTargetValid(threat)
+            && HorizontalSqrDistance(transform.position, threat.position) <= maxRange * maxRange;
+    }
+
+    private void ClearThreat()
+    {
+        threat = null;
+        recentDamage.Clear();
+    }
+
+    /// <summary>
+    /// 추격 대상: 위협적인 피해를 준 공격자 → 지휘하는 알파의 타겟 → 일반 규칙 순으로 고릅니다.
+    /// </summary>
+    private Transform SelectChaseTarget(float maxRange)
+    {
+        if (HasThreat(maxRange)) return threat;
+        if (HasCommandTarget(maxRange)) return commander.cachedTarget;
+        return SelectTarget(maxRange);
+    }
+
+    // ───────────── 알파의 지휘 ─────────────
+
+    private bool HasCommandTarget(float maxRange)
+    {
+        return commander != null && commander.state == AIState.Chase && IsTargetValid(commander.cachedTarget)
+            && HorizontalSqrDistance(transform.position, commander.cachedTarget.position) <= maxRange * maxRange;
+    }
+
+    /// <summary>
+    /// 지휘 반경 안의 가장 가까운 알파를 찾고, 알파가 교전 중이면 함께 싸웁니다.
+    /// </summary>
+    private void UpdateCommand()
+    {
+        if (enemyData.isAlpha) return;
+
+        commander = FindCommander();
+        bool canJoin = state == AIState.Idle || (state == AIState.Return && !ignoreDetectionUntilHome);
+        if (!canJoin) return;
+
+        float loseRange = enemyData.loseTargetRange > 0f ? enemyData.loseTargetRange : Mathf.Infinity;
+        if (HasCommandTarget(loseRange)) Aggro(commander.cachedTarget, false);
+    }
+
+    private EnemyAI FindCommander()
+    {
+        EnemyAI nearest = null;
+        float nearestSqr = float.PositiveInfinity;
+        for (int i = 0; i < s_alphas.Count; i++)
+        {
+            EnemyAI alpha = s_alphas[i];
+            if (alpha == null || alpha.isDormant) continue;
+            float distSqr = HorizontalSqrDistance(transform.position, alpha.transform.position);
+            float radius = alpha.enemyData.commandRadius;
+            if (distSqr > radius * radius || distSqr >= nearestSqr) continue;
+            nearest = alpha;
+            nearestSqr = distSqr;
+        }
+        return nearest;
+    }
+
+    /// <summary>
+    /// 체력이 정해진 비율 아래로 내려갔으면 포효를 시작합니다.
+    /// </summary>
+    private bool TryBeginRoar()
+    {
+        float[] ratios = enemyData.roarHealthRatios;
+        if (ratios == null || roarsDone >= ratios.Length || health == null || health.HealthRatio >= ratios[roarsDone]) return false;
+
+        int index = System.Array.FindIndex(enemyData.attacks, a => a != null && a.kind == EnemyAttackKind.Roar);
+        if (index < 0) return false;
+
+        attackIndex = index;
+        BeginWindup(enemyData.attacks[index].windupTime);
+        return true;
+    }
+
+    private void Roar(EnemyAttackData attack)
+    {
+        // 한 번에 여러 기준을 지나쳤으면 한 번만 포효 (준비 중 기절하면 세지 않으므로 다시 시도)
+        while (roarsDone < enemyData.roarHealthRatios.Length && health.HealthRatio < enemyData.roarHealthRatios[roarsDone]) roarsDone++;
+
+        DodgeRingEffect.Play(GroundPosition, RoarColor, 1f, attack.roarRadius, 0.8f, 0.35f);
+        float radiusSqr = attack.roarRadius * attack.roarRadius;
+        for (int i = s_activeEnemies.Count - 1; i >= 0; i--)
+        {
+            EnemyAI other = s_activeEnemies[i];
+            if (other == null || other == this || other.enemyData.isAlpha || other.state == AIState.Chase) continue;
+            if (HorizontalSqrDistance(transform.position, other.transform.position) > radiusSqr) continue;
+            other.Aggro(cachedTarget, false);
+        }
+    }
+
+    /// <summary>
+    /// 체력이 다해 죽을 때 호출됩니다. (비활성화 직전)
+    /// 알파가 죽으면 지휘받던 하급 개체들이 흩어집니다.
+    /// </summary>
+    public void NotifyDeath()
+    {
+        if (!enemyData.isAlpha) return;
+
+        for (int i = s_activeEnemies.Count - 1; i >= 0; i--)
+        {
+            EnemyAI other = s_activeEnemies[i];
+            if (other != null && other != this && !other.isDormant && other.commander == this) other.StartRout(transform.position);
+        }
+    }
+
+    private void StartRout(Vector3 origin)
+    {
+        routDirection = transform.position - origin;
+        routDirection.y = 0f;
+        if (routDirection.sqrMagnitude < 0.01f) routDirection = transform.forward;
+        routDirection = Quaternion.AngleAxis(Random.Range(-35f, 35f), Vector3.up) * routDirection.normalized;
+
+        routFleeStartTime = Time.time + enemyData.routFreezeTime;
+        routEndTime = routFleeStartTime + enemyData.routFleeTime;
+        commander = null;
+        EnterState(AIState.Rout);
+        if (AgentReady())
+        {
+            agent.ResetPath();
+            agent.velocity = Vector3.zero;
+        }
+    }
+
+    private void TickRout()
+    {
+        if (Time.time >= routEndTime)
+        {
+            EnterState(AIState.Return);
+            return;
+        }
+        if (Time.time < routFleeStartTime) return;
+        if (agent.hasPath && agent.remainingDistance > 1f) return;
+
+        // 막힌 방향이면 좌우로 조금씩 돌려 가며 갈 수 있는 곳을 찾음
+        for (int i = 0; i < 7; i++)
+        {
+            float turn = (i % 2 == 0 ? 1f : -1f) * ((i + 1) / 2) * 30f;
+            Vector3 dir = Quaternion.AngleAxis(turn, Vector3.up) * routDirection;
+            if (NavMesh.Raycast(transform.position, transform.position + dir * 6f, out NavMeshHit hit, agent.areaMask) && hit.distance < 3f) continue;
+            routDirection = dir;
+            agent.SetDestination(hit.hit ? hit.position : transform.position + dir * 6f);
+            return;
+        }
+        routDirection = -routDirection;
+    }
+
+    /// <summary>
     /// 지정한 타겟으로 추격을 시작합니다. propagate가 true면 주변 대기 중인 아군에게도 전파합니다.
     /// </summary>
     public void Aggro(Transform target, bool propagate)
     {
-        if (target == null || isDormant) return;
+        if (target == null || isDormant || state == AIState.Rout) return;
 
         cachedTarget = target;
         ignoreDetectionUntilHome = false;
@@ -497,7 +721,7 @@ public class EnemyAI : MonoBehaviour
                 }
             }
 
-            if (alertAlliesRadius > 0f)
+            if (enemyData.alertAlliesRadius > 0f)
             {
                 AlertAllies(target);
             }
@@ -518,7 +742,7 @@ public class EnemyAI : MonoBehaviour
     private void AlertAllies(Transform target)
     {
         Vector3 pos = transform.position;
-        float radiusSqr = alertAlliesRadius * alertAlliesRadius;
+        float radiusSqr = enemyData.alertAlliesRadius * enemyData.alertAlliesRadius;
         for (int i = s_activeEnemies.Count - 1; i >= 0; i--)
         {
             EnemyAI ally = s_activeEnemies[i];
@@ -535,23 +759,32 @@ public class EnemyAI : MonoBehaviour
     private void EnterState(AIState newState)
     {
         state = newState;
+        CancelAttack();
         isHoldingPosition = false;
         nextRepathTime = 0f; // 다음 프레임에 바로 갱신
 
         if (agent != null)
         {
-            agent.speed = newState == AIState.Idle ? baseSpeed * idleSpeedMultiplier : baseSpeed;
+            float multiplier = newState == AIState.Idle ? enemyData.idleSpeedMultiplier
+                : newState == AIState.Rout ? enemyData.routSpeedMultiplier : 1f;
+            agent.speed = baseSpeed * multiplier;
         }
 
-        if (newState != AIState.Chase)
+        if (newState == AIState.Chase)
+        {
+            // 함께 어그로가 끌린 적들이 같은 순간에 사격하지 않도록 첫 공격 시점을 분산
+            nextAttackTime = Mathf.Max(nextAttackTime, Time.time + Random.Range(0.2f, 0.6f));
+        }
+        else
         {
             cachedTarget = null;
             cachedLineOfSight = false;
+            ClearThreat();
         }
 
         if (newState == AIState.Idle)
         {
-            nextWanderTime = Mathf.Min(nextWanderTime, Time.time + Random.Range(idleWanderInterval.x, idleWanderInterval.y));
+            nextWanderTime = Mathf.Min(nextWanderTime, Time.time + Random.Range(enemyData.idleWanderInterval.x, enemyData.idleWanderInterval.y));
             ignoreDetectionUntilHome = false;
         }
         else if (newState == AIState.Return)
@@ -653,6 +886,7 @@ public class EnemyAI : MonoBehaviour
 
         if (dormant)
         {
+            CancelAttack();
             if (pushCoroutine != null)
             {
                 StopCoroutine(pushCoroutine);
@@ -696,7 +930,11 @@ public class EnemyAI : MonoBehaviour
 
         // 상태 판단과 경로 재계산은 repathInterval마다만 수행 (적 수 × 매 프레임 SetDestination 부하 감소)
         bool tick = Time.time >= nextRepathTime;
-        if (tick) nextRepathTime = Time.time + repathInterval;
+        if (tick)
+        {
+            nextRepathTime = Time.time + repathInterval;
+            if (state != AIState.Rout) UpdateCommand();
+        }
 
         switch (state)
         {
@@ -706,7 +944,16 @@ public class EnemyAI : MonoBehaviour
             case AIState.Return:
                 if (tick) TickReturn();
                 break;
+            case AIState.Rout:
+                if (tick) TickRout();
+                break;
             case AIState.Chase:
+                // 공격 단계 중에는 이동/타겟 재선정을 하지 않음
+                if (attackPhase != AttackPhase.None)
+                {
+                    UpdateAttackPhase();
+                    break;
+                }
                 // 타겟이 사라지면 다음 틱을 기다리지 않고 즉시 재판단
                 if (tick || cachedTarget == null || !cachedTarget.gameObject.activeInHierarchy) TickChase();
                 if (state == AIState.Chase) UpdateCombat();
@@ -730,7 +977,7 @@ public class EnemyAI : MonoBehaviour
         // 배회: 일정 간격으로 스포너 주변 랜덤 지점으로 천천히 이동
         if (Time.time >= nextWanderTime)
         {
-            nextWanderTime = Time.time + Random.Range(idleWanderInterval.x, idleWanderInterval.y);
+            nextWanderTime = Time.time + Random.Range(enemyData.idleWanderInterval.x, enemyData.idleWanderInterval.y);
             if (TryGetWanderPoint(out Vector3 point))
             {
                 agent.SetDestination(point);
@@ -750,7 +997,7 @@ public class EnemyAI : MonoBehaviour
         }
 
         Vector3 home = HomePosition;
-        bool arrived = HorizontalSqrDistance(transform.position, home) <= guardRadius * guardRadius;
+        bool arrived = HorizontalSqrDistance(transform.position, home) <= enemyData.guardRadius * enemyData.guardRadius;
         // 경로 끝에 도달했거나(스포너 콜라이더 때문에 부분 경로) 경로가 없으면 그 자리에서 대기로 전환
         bool pathDone = !agent.pathPending && (!agent.hasPath || agent.pathStatus == NavMeshPathStatus.PathInvalid);
 
@@ -764,16 +1011,16 @@ public class EnemyAI : MonoBehaviour
     private void TickChase()
     {
         // 리쉬: 집에서 너무 멀어지면 추격 포기
-        if (leashRange > 0f && HorizontalSqrDistance(transform.position, HomePosition) > leashRange * leashRange)
+        if (enemyData.leashRange > 0f && HorizontalSqrDistance(transform.position, HomePosition) > enemyData.leashRange * enemyData.leashRange)
         {
             ignoreDetectionUntilHome = true; // 집에 도착(Idle)할 때까지 근접 감지 무시 (추격↔복귀 반복 방지). 피격 시에는 다시 추격
             EnterState(AIState.Return);
             return;
         }
 
-        // 놓침 범위 안에서 타겟 재선정 (차량↔유닛 전환 포함)
-        float loseRange = loseTargetRange > 0f ? loseTargetRange : Mathf.Infinity;
-        Transform target = SelectTarget(loseRange);
+        // 놓침 범위 안에서 타겟 재선정 (위협 대응, 차량↔유닛 전환 포함)
+        float loseRange = enemyData.loseTargetRange > 0f ? enemyData.loseTargetRange : Mathf.Infinity;
+        Transform target = SelectChaseTarget(loseRange);
         if (target == null)
         {
             EnterState(AIState.Return);
@@ -782,16 +1029,33 @@ public class EnemyAI : MonoBehaviour
         cachedTarget = target;
 
         float distSqr = HorizontalSqrDistance(transform.position, target.position);
-        bool hasFireRange = maxFireRange > 0f;
-        float engageRange = hasFireRange ? maxFireRange * (isHoldingPosition ? 1f : engageRangeRatio) : Mathf.Infinity;
-        bool inEngageRange = !hasFireRange || distSqr <= engageRange * engageRange;
-        bool inFireRange = !hasFireRange || distSqr <= maxFireRange * maxFireRange;
+        bool inEngageRange = IsInAnyAttackRange(target);
 
         // 시야 검사는 사거리 안일 때만 (레이캐스트 부하 감소)
-        cachedLineOfSight = inFireRange && HasLineOfSight(target);
+        cachedLineOfSight = inEngageRange && HasLineOfSight(target);
 
-        // 분대 교전: 리더는 엄호조(아래 일반 교전 = 멈춰서 사격), 나머지는 측면 추격조(멈추지 않고 양옆으로 파고들며 사격)
-        if (IsSquadFollower)
+        if (enemyData.combatMovement == EnemyCombatMovement.Advance)
+        {
+            if (cachedLineOfSight && SurfaceDistance(target) <= enemyData.advanceStopDistance)
+            {
+                if (agent.hasPath) agent.ResetPath();
+            }
+            else
+            {
+                agent.SetDestination(target.position);
+            }
+            return;
+        }
+
+        if (enemyData.combatMovement == EnemyCombatMovement.Surround)
+        {
+            MoveToSurround(target);
+            return;
+        }
+
+        // 알파의 지휘를 받는 분대: 리더는 엄호조(아래 일반 교전 = 멈춰서 사격), 나머지는 측면 추격조(양옆으로 파고들다가 사격할 때만 멈춤)
+        // 지휘가 없으면 각자 단순하게 다가가 사격
+        if (commander != null && IsSquadFollower)
         {
             isHoldingPosition = false;
             MoveToFlank(target);
@@ -802,13 +1066,13 @@ public class EnemyAI : MonoBehaviour
         {
             // 교전: 멈춰서 사격. 너무 가까우면 뒤로 물러나 거리 유지
             isHoldingPosition = true;
-            if (keepAwayDistance > 0f && distSqr < keepAwayDistance * keepAwayDistance)
+            if (enemyData.keepAwayDistance > 0f && distSqr < enemyData.keepAwayDistance * enemyData.keepAwayDistance)
             {
                 Vector3 away = transform.position - target.position;
                 away.y = 0f;
                 if (away.sqrMagnitude < 0.001f) away = -transform.forward;
                 float dist = Mathf.Sqrt(distSqr);
-                Vector3 desired = transform.position + away.normalized * (keepAwayDistance - dist + 1f);
+                Vector3 desired = transform.position + away.normalized * (enemyData.keepAwayDistance - dist + 1f);
                 if (NavMesh.SamplePosition(desired, out NavMeshHit hit, 2f, agent.areaMask))
                 {
                     agent.SetDestination(hit.position);
@@ -828,29 +1092,373 @@ public class EnemyAI : MonoBehaviour
     }
 
     /// <summary>
-    /// 추격 중 매 프레임: 타겟을 바라보고, 사거리 + 시야가 확보되면 사격합니다.
+    /// 공격을 시작할 수 있는 거리인지 (교전 거리까지 다가온 뒤에는 최대 사거리까지 허용해 경계에서 깜빡이지 않게 함)
+    /// </summary>
+    private bool IsInAttackRange(EnemyAttackData attack, Transform target)
+    {
+        if (attack.kind == EnemyAttackKind.Roar) return false; // 거리와 상관없이 TryBeginRoar에서만 사용
+        float range = isHoldingPosition ? attack.maxRange : attack.engageRange;
+        if (attack.IsMelee) return SurfaceDistance(target) <= range;
+        float distSqr = HorizontalSqrDistance(transform.position, target.position);
+        if (attack.IsCharge && distSqr < attack.minRange * attack.minRange) return false;
+        return distSqr <= range * range;
+    }
+
+    private bool IsInAnyAttackRange(Transform target)
+    {
+        foreach (EnemyAttackData attack in enemyData.attacks)
+        {
+            if (attack != null && IsInAttackRange(attack, target)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 재사용 시간이 끝났고 거리가 맞는 첫 번째 공격. 없으면 -1
+    /// </summary>
+    private int ChooseAttack(Transform target)
+    {
+        for (int i = 0; i < enemyData.attacks.Length; i++)
+        {
+            EnemyAttackData attack = enemyData.attacks[i];
+            if (attack != null && Time.time >= attackReadyTimes[i] && IsInAttackRange(attack, target)) return i;
+        }
+        return -1;
+    }
+
+    private void StartCooldown()
+    {
+        EnemyAttackData attack = CurrentAttack;
+        bool enraged = health != null && health.HealthRatio < attack.enragedHealthRatio;
+        attackReadyTimes[attackIndex] = Time.time + (enraged ? attack.enragedCooldown : attack.cooldown);
+    }
+
+    /// <summary>
+    /// 자신의 중심에서 타겟 콜라이더 표면까지의 수평 거리 (차량처럼 큰 대상은 중심까지의 거리로는 닿지 못함)
+    /// </summary>
+    private float SurfaceDistance(Transform target)
+    {
+        if (targetColliderOwner != target)
+        {
+            targetColliderOwner = target;
+            targetCollider = target.GetComponent<Collider>();
+        }
+        return Mathf.Sqrt(HorizontalSqrDistance(transform.position, ClosestSurfacePoint(target, targetCollider)));
+    }
+
+    private Vector3 ClosestSurfacePoint(Transform target, Collider col)
+    {
+        return col != null && col.enabled ? col.ClosestPoint(transform.position) : target.position;
+    }
+
+    /// <summary>
+    /// 타겟을 동시에 공격 중인 적이 제한보다 적은지 여부
+    /// </summary>
+    private bool HasFreeAttackSlot(Transform target, EnemyAttackData attack)
+    {
+        if (EnemyManager.Instance == null || enemyData.isAlpha) return true;
+
+        bool melee = attack.IsMelee;
+        int limit = EnemyManager.Instance.GetAttackerLimit(target.TryGetComponent(out Vehicle _), melee);
+        int count = 0;
+        for (int i = 0; i < s_activeEnemies.Count; i++)
+        {
+            EnemyAI other = s_activeEnemies[i];
+            if (other == null || other == this || other.cachedTarget != target || other.enemyData.isAlpha) continue;
+            if (other.attackPhase != AttackPhase.Windup && other.attackPhase != AttackPhase.Active) continue;
+            if (other.CurrentAttack.IsMelee == melee && ++count >= limit) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// 추격 중 매 프레임: 타겟을 바라보고, 사거리 + 시야가 확보되면 공격 준비를 시작합니다.
     /// </summary>
     private void UpdateCombat()
     {
         Transform target = cachedTarget;
         if (target == null) return;
 
-        // Aim at the target (수평 회전 유지)
         Vector3 targetDirection = target.position - transform.position;
         targetDirection.y = 0f;
-        if (targetDirection.sqrMagnitude > 0.001f)
+        FaceDirection(targetDirection);
+
+        // 밀려나는 중에는 새 공격을 시작하지 않음
+        if (Time.time >= nextAttackTime && TryBeginRoar()) return;
+        if (!cachedLineOfSight || IsBeingPushed || Time.time < nextAttackTime || Time.time < nextSlotCheckTime) return;
+
+        int index = ChooseAttack(target);
+        if (index < 0) return;
+
+        EnemyAttackData attack = enemyData.attacks[index];
+        if (HasFreeAttackSlot(target, attack) && (!attack.IsCharge || charge.IsPathClear(target)))
         {
-            Quaternion targetRotation = Quaternion.LookRotation(targetDirection.normalized);
-            transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, Time.deltaTime * 5f); // Smooth rotation
+            attackIndex = index;
+            isRepeatCharge = false;
+            BeginWindup(attack.windupTime);
+        }
+        else
+        {
+            nextSlotCheckTime = Time.time + Random.Range(0.1f, 0.3f);
+        }
+    }
+
+    private void FaceDirection(Vector3 direction)
+    {
+        if (direction.sqrMagnitude <= 0.001f) return;
+        Quaternion targetRotation = Quaternion.LookRotation(direction.normalized);
+        transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, Time.deltaTime * 5f); // Smooth rotation
+    }
+
+    // ───────────── 공격 단계 (준비 → 공격 → 회복) ─────────────
+
+    private void BeginWindup(float duration)
+    {
+        attackPhase = AttackPhase.Windup;
+        attackPhaseTimer = windupDuration = duration;
+        isAimLocked = false;
+        unitWasInSwing = false;
+
+        // 준비/회복 동안 제자리에 정지 (isStopped는 경직/밀려나기가 관리하므로 경로만 비움)
+        agent.ResetPath();
+        agent.velocity = Vector3.zero;
+
+        telegraph = telegraphs[attackIndex];
+        if (telegraph == null)
+        {
+            EnemyAttackData attack = CurrentAttack;
+            if (attack.IsCharge) telegraph = EnemyChargeTelegraph.Create(charge.Width);
+            else if (attack.IsMelee) telegraph = EnemySwingTelegraph.Create(attack.MeleeReach, attack.meleeAngle);
+            else if (attack.kind == EnemyAttackKind.Ranged && firePoint != null) telegraph = EnemyMuzzleTelegraph.Create(firePoint);
+            telegraphs[attackIndex] = telegraph;
+        }
+        if (telegraph != null)
+        {
+            telegraph.SetAim(GroundPosition, transform.forward);
+            telegraph.Show();
+        }
+    }
+
+    private void UpdateAttackPhase()
+    {
+        attackPhaseTimer -= Time.deltaTime;
+
+        if (attackPhase == AttackPhase.Recovery)
+        {
+            if (attackPhaseTimer <= 0f)
+            {
+                attackPhase = AttackPhase.None;
+                nextRepathTime = 0f; // 다음 공격 전에 타겟부터 다시 고름 (공격 단계 중에 바뀐 위협 대상 반영)
+            }
+            return;
         }
 
-        // Fire if target is in range, visible and cooldown is ready
-        bool inFireRange = maxFireRange <= 0f || targetDirection.sqrMagnitude <= maxFireRange * maxFireRange;
-        if (inFireRange && cachedLineOfSight && weaponData != null && firePoint != null && Time.time >= lastFireTime + FireInterval)
+        EnemyAttackData attack = CurrentAttack;
+
+        if (attackPhase == AttackPhase.Active)
         {
-            FireProjectile();
-            lastFireTime = Time.time;
+            UpdateActive(attack);
+            return;
         }
+
+        if (!isAimLocked)
+        {
+            // 조준 고정 전에 타겟이 사라지면 (사망, 차량 탑승 등) 공격을 취소하고 타겟을 다시 고름
+            if (!IsTargetValid(cachedTarget))
+            {
+                CancelAttack();
+                nextRepathTime = 0f;
+                return;
+            }
+
+            Vector3 origin = attack.kind == EnemyAttackKind.Ranged && firePoint != null ? firePoint.position : transform.position;
+            lockedAimDirection = cachedTarget.position - origin;
+            lockedAimDirection.y = 0f;
+            if (lockedAimDirection.sqrMagnitude < 0.001f) lockedAimDirection = transform.forward;
+            lockedAimDirection.Normalize();
+
+            isAimLocked = attackPhaseTimer <= attack.aimLockTime;
+        }
+
+        FaceDirection(lockedAimDirection);
+        if (telegraph != null)
+        {
+            if (telegraph is EnemyChargeTelegraph lane)
+            {
+                lane.Length = charge.DistanceToWall(lockedAimDirection, attack.chargeDistance) + transform.lossyScale.z * 0.5f;
+            }
+            telegraph.SetAim(GroundPosition, lockedAimDirection);
+            telegraph.SetProgress(1f - attackPhaseTimer / Mathf.Max(0.01f, windupDuration), isAimLocked);
+        }
+
+        if (attack.IsMelee && isAimLocked && !unitWasInSwing)
+        {
+            Unit unit = PlayerPawnManager.ActiveUnit;
+            unitWasInSwing = unit != null && IsInSwing(unit.transform);
+        }
+
+        if (attackPhaseTimer <= 0f)
+        {
+            StartCooldown();
+            attackPhase = AttackPhase.Active;
+            if (attack.kind == EnemyAttackKind.Roar)
+            {
+                Roar(attack);
+                BeginRecovery();
+            }
+            else if (attack.IsCharge)
+            {
+                charge.Begin(attack, lockedAimDirection);
+            }
+            else if (attack.IsMelee)
+            {
+                Swing(attack);
+                attackPhaseTimer = LungeDuration;
+            }
+            else
+            {
+                burstShotsLeft = Mathf.Max(1, attack.burstCount);
+                attackPhaseTimer = 0f;
+                UpdateActive(attack);
+            }
+        }
+    }
+
+    private void UpdateActive(EnemyAttackData attack)
+    {
+        if (attack.IsCharge)
+        {
+            UpdateCharge(attack);
+            return;
+        }
+
+        FaceDirection(lockedAimDirection);
+
+        if (attack.IsMelee)
+        {
+            float step = Mathf.Min(lungeRemaining, attack.lungeDistance / LungeDuration * Time.deltaTime);
+            if (step > 0f)
+            {
+                lungeRemaining -= step;
+                agent.Move(lockedAimDirection * step);
+            }
+            if (attackPhaseTimer <= 0f) BeginRecovery();
+            return;
+        }
+
+        if (attackPhaseTimer > 0f) return;
+
+        // 연사 방향은 첫 발에 고정 (옆으로 움직이면 피할 수 있도록), 퍼짐만 매번 다르게
+        float spread = Random.Range(-0.5f, 0.5f) * attack.spreadAngle;
+        FireProjectile(attack.projectileData, Quaternion.AngleAxis(spread, Vector3.up) * lockedAimDirection);
+        burstShotsLeft--;
+        attackPhaseTimer = attack.burstInterval;
+        if (burstShotsLeft <= 0) BeginRecovery();
+    }
+
+    private void UpdateCharge(EnemyAttackData attack)
+    {
+        EnemyCharge.Result result = charge.Tick(Time.deltaTime);
+        if (result == EnemyCharge.Result.Running) return;
+
+        if (result == EnemyCharge.Result.HitWall)
+        {
+            Vector3 impact = transform.position + lockedAimDirection * (transform.lossyScale.z * 0.5f);
+            MiasmaWake.AddRam(impact); // 부딪힌 자리의 검은 안개를 밀어냄
+            if (EffectPoolManager.Instance != null)
+            {
+                EffectPoolManager.Instance.GetPooledObject("hit01", impact, Quaternion.identity);
+            }
+            StartGroggy(attack.wallGroggyTime);
+            return;
+        }
+
+        // 체력이 낮으면 빗나간 돌진에 이어 한 번 더 돌진
+        if (result == EnemyCharge.Result.Finished && !isRepeatCharge && health != null
+            && health.HealthRatio < attack.repeatHealthRatio && IsTargetValid(cachedTarget) && charge.IsPathClear(cachedTarget))
+        {
+            isRepeatCharge = true;
+            BeginWindup(attack.repeatWindupTime);
+            return;
+        }
+        BeginRecovery();
+    }
+
+    /// <summary>
+    /// 휘두르기 판정. 바닥 예고와 같은 부채꼴 안의 플레이어 유닛과 타겟 차량에 피해를 줍니다.
+    /// (JustDodgeTrigger는 발사체가 아닌 콜라이더를 꺼버리므로 트리거 대신 거리/각도로 판정)
+    /// </summary>
+    private void Swing(EnemyAttackData attack)
+    {
+        // 대상을 뚫고 지나가지 않을 만큼만 전진
+        lungeRemaining = Mathf.Clamp(SurfaceDistance(cachedTarget) - agent.radius, 0f, attack.lungeDistance);
+
+        Unit unit = PlayerPawnManager.ActiveUnit;
+        if (unit != null && unit.gameObject.activeInHierarchy && !unit.IsDead)
+        {
+            if (IsInSwing(unit.transform))
+            {
+                unit.TakeDamage(attack.meleeDamage); // 저스트 회피/무적은 Unit이 처리
+            }
+            else if (unitWasInSwing && unit.IsJustDodgeWindowActive)
+            {
+                // 회피가 빨라 판정 순간에는 이미 범위를 벗어난 경우도 저스트 회피로 인정
+                unit.ActivateJustDodgeEffects();
+            }
+        }
+
+        if (cachedTarget != null && cachedTarget.TryGetComponent(out Vehicle vehicle) && IsInSwing(cachedTarget))
+        {
+            vehicle.TakeDamage(attack.VehicleDamage);
+        }
+    }
+
+    private bool IsInSwing(Transform target)
+    {
+        EnemyAttackData attack = CurrentAttack;
+        Vector3 delta = ClosestSurfacePoint(target, target.GetComponent<Collider>()) - transform.position;
+        delta.y = 0f;
+        float distance = delta.magnitude;
+        if (distance > attack.MeleeReach) return false;
+        return distance < 0.1f || Vector3.Angle(lockedAimDirection, delta) <= attack.meleeAngle * 0.5f;
+    }
+
+    private Vector3 GroundPosition => transform.position + Vector3.down * (agent.baseOffset * transform.lossyScale.y);
+
+    private void BeginRecovery()
+    {
+        attackPhase = AttackPhase.Recovery;
+        attackPhaseTimer = CurrentAttack.recoveryTime;
+        if (telegraph != null) telegraph.Hide();
+    }
+
+    /// <summary>
+    /// 준비/공격 중이면 취소하고 회복 단계로 넘깁니다. (경직)
+    /// </summary>
+    private void InterruptAttack()
+    {
+        if (attackPhase == AttackPhase.Windup || attackPhase == AttackPhase.Active) BeginRecovery();
+    }
+
+    /// <summary>
+    /// 공격 단계를 즉시 끝냅니다. (상태 전환, 휴면, 비활성화)
+    /// </summary>
+    private void CancelAttack()
+    {
+        attackPhase = AttackPhase.None;
+        if (telegraph != null) telegraph.Hide();
+    }
+
+    private void OnDestroy()
+    {
+        if (telegraphs != null)
+        {
+            foreach (EnemyAttackTelegraph t in telegraphs)
+            {
+                if (t != null) Destroy(t.gameObject);
+            }
+        }
+        if (groggyIndicator != null) Destroy(groggyIndicator.gameObject);
     }
 
     /// <summary>
@@ -858,9 +1466,9 @@ public class EnemyAI : MonoBehaviour
     /// </summary>
     private bool TryDetect()
     {
-        if (detectionRange <= 0f) return false;
+        if (enemyData.detectionRange <= 0f) return false;
 
-        Transform target = SelectTarget(detectionRange, true);
+        Transform target = SelectTarget(enemyData.detectionRange, true);
         if (target == null) return false;
 
         Aggro(target, true);
@@ -869,7 +1477,7 @@ public class EnemyAI : MonoBehaviour
 
     /// <summary>
     /// 측면 추격조: 엄호조(리더)→타겟 축을 기준으로 좌/우로 벌어진 지점을 향해 이동합니다.
-    /// 사격은 UpdateCombat에서 이동 중에도 사거리 + 시야가 확보되면 계속합니다.
+    /// 사거리 + 시야가 확보되면 UpdateCombat에서 멈춰 서서 공격합니다.
     /// </summary>
     private void MoveToFlank(Transform target)
     {
@@ -887,8 +1495,8 @@ public class EnemyAI : MonoBehaviour
         // 분대원 순서로 좌/우 결정 (0번 왼쪽, 1번 오른쪽, 이후 반복)
         int followerIndex = Mathf.Max(0, squad.IndexOf(this) - 1);
         float side = (followerIndex % 2 == 0) ? -1f : 1f;
-        Vector3 flankDir = Quaternion.AngleAxis(flankAngle * side, Vector3.up) * axis;
-        Vector3 desired = targetPos + flankDir * flankDistance;
+        Vector3 flankDir = Quaternion.AngleAxis(enemyData.flankAngle * side, Vector3.up) * axis;
+        Vector3 desired = targetPos + flankDir * enemyData.flankDistance;
 
         if (NavMesh.SamplePosition(desired, out NavMeshHit hit, 3f, agent.areaMask))
         {
@@ -901,17 +1509,54 @@ public class EnemyAI : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// 공격할 차례면 대상에게 달려들고, 아니면 대상 주위에서 간격을 두고 기다립니다.
+    /// 분대원은 리더 기준 좌우로 벌어져 대상을 에워쌉니다.
+    /// </summary>
+    private void MoveToSurround(Transform target)
+    {
+        Vector3 targetPos = target.position;
+        Vector3 fromTarget = transform.position - targetPos;
+        fromTarget.y = 0f;
+        float bodyRadius = Mathf.Max(0f, fromTarget.magnitude - SurfaceDistance(target));
+
+        Vector3 direction = fromTarget;
+        if (IsSquadFollower)
+        {
+            direction = squad.Leader.transform.position - targetPos;
+            direction.y = 0f;
+            float side = squad.IndexOf(this) % 2 == 1 ? -1f : 1f;
+            direction = Quaternion.AngleAxis(110f * side, Vector3.up) * direction;
+        }
+        if (direction.sqrMagnitude < 0.01f) direction = -target.forward;
+
+        // 자기 방향에 자리 잡은 뒤 차례가 되면 달려듦 (한쪽에 몰리지 않도록 방향부터 맞춤)
+        // 달려드는 시간을 고려해 재사용 시간이 끝나기 조금 전부터 접근
+        bool onOwnSide = Vector3.Angle(direction, fromTarget) <= 45f;
+        if (onOwnSide && Time.time >= Mathf.Max(nextAttackTime, attackReadyTimes[attackIndex]) - 0.3f && HasFreeAttackSlot(target, CurrentAttack))
+        {
+            agent.SetDestination(targetPos);
+            return;
+        }
+
+        Vector3 desired = targetPos + direction.normalized * (bodyRadius + enemyData.surroundDistance);
+        if (NavMesh.SamplePosition(desired, out NavMeshHit hit, 2f, agent.areaMask))
+        {
+            agent.SetDestination(hit.position);
+        }
+    }
+
     private void FollowLeader(EnemyAI leader)
     {
         int followerIndex = squad.IndexOf(this) - 1;
         Transform lt = leader.transform;
-        Vector3 slot = lt.position + lt.rotation * EnemySquad.GetFormationOffset(followerIndex, squadSpacing);
+        Vector3 slot = lt.position + lt.rotation * EnemySquad.GetFormationOffset(followerIndex, enemyData.squadSpacing);
 
         float distSqr = HorizontalSqrDistance(transform.position, slot);
         // 멀리 떨어지면 최고 속도로 따라붙고, 대형 근처에서는 리더보다 살짝 빠르게
-        agent.speed = distSqr > squadCatchUpDistance * squadCatchUpDistance
+        agent.speed = distSqr > enemyData.squadCatchUpDistance * enemyData.squadCatchUpDistance
             ? baseSpeed
-            : Mathf.Min(baseSpeed, baseSpeed * idleSpeedMultiplier * 1.25f);
+            : Mathf.Min(baseSpeed, baseSpeed * enemyData.idleSpeedMultiplier * 1.25f);
 
         if (distSqr > 1f)
         {
@@ -931,7 +1576,7 @@ public class EnemyAI : MonoBehaviour
         Vector3 home = HomePosition;
         for (int i = 0; i < 3; i++)
         {
-            Vector2 offset = Random.insideUnitCircle * guardRadius;
+            Vector2 offset = Random.insideUnitCircle * enemyData.guardRadius;
             Vector3 candidate = home + new Vector3(offset.x, 0f, offset.y);
             if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 2f, agent.areaMask))
             {
@@ -948,7 +1593,7 @@ public class EnemyAI : MonoBehaviour
     /// </summary>
     private bool HasLineOfSight(Transform target, bool force = false)
     {
-        if (!requireLineOfSight && !force) return true;
+        if (!enemyData.requireLineOfSight && !force) return true;
 
         Vector3 origin = firePoint != null ? firePoint.position : transform.position + Vector3.up;
         // 타겟 피벗(발밑)이 아닌 몸통 높이를 향해 검사 — 총구와 같은 높이로 맞춤
@@ -962,22 +1607,22 @@ public class EnemyAI : MonoBehaviour
         return !Physics.Raycast(origin, delta / distance, distance, lineOfSightBlockers, QueryTriggerInteraction.Ignore);
     }
 
-    private void FireProjectile()
+    private void FireProjectile(ProjectileData projectileData, Vector3 direction)
     {
-        if (weaponData.projectileData == null || weaponData.projectileData.projectilePrefab == null)
+        if (firePoint == null || projectileData == null || projectileData.projectilePrefab == null)
         {
-            Debug.LogWarning("Enemy WeaponData or ProjectileData is missing a prefab!");
+            Debug.LogWarning($"EnemyAI: '{name}'의 firePoint 또는 공격 데이터의 발사체가 비어 있습니다.", this);
             return;
         }
 
         // 풀에서 발사체를 가져와 재사용 (매 발사마다 Instantiate 시 비활성 오브젝트가 무한히 누적됨)
-        GameObject projectileGO = ProjectilePool.Get(weaponData.projectileData.projectilePrefab, firePoint.position, firePoint.rotation);
+        GameObject projectileGO = ProjectilePool.Get(projectileData.projectilePrefab, firePoint.position, Quaternion.LookRotation(direction));
         if (projectileGO == null) return;
 
         Projectile projectile = projectileGO.GetComponent<Projectile>();
         if (projectile != null)
         {
-            projectile.Init(weaponData.projectileData, firePoint.forward, gameObject.layer, weaponData.projectileData.damage, null, transform.root); // Pass projectileData, forward direction, enemy's layer, damage, and shooter root
+            projectile.Init(projectileData, direction, gameObject.layer, projectileData.damage, null, transform.root);
         }
 
         projectileGO.SetActive(true);
@@ -986,24 +1631,27 @@ public class EnemyAI : MonoBehaviour
 #if UNITY_EDITOR
     private void OnDrawGizmosSelected()
     {
-        if (detectionRange > 0f)
+        if (enemyData == null) return;
+
+        if (enemyData.detectionRange > 0f)
         {
             Gizmos.color = Color.yellow;
-            Gizmos.DrawWireSphere(transform.position, detectionRange);
+            Gizmos.DrawWireSphere(transform.position, enemyData.detectionRange);
         }
-        if (maxFireRange > 0f)
+        foreach (EnemyAttackData attack in enemyData.attacks)
         {
+            if (attack == null) continue;
             Gizmos.color = Color.red;
-            Gizmos.DrawWireSphere(transform.position, maxFireRange);
+            Gizmos.DrawWireSphere(transform.position, attack.maxRange);
         }
 
         Vector3 home = Application.isPlaying ? HomePosition : transform.position;
         Gizmos.color = Color.cyan;
-        Gizmos.DrawWireSphere(home, guardRadius);
-        if (leashRange > 0f)
+        Gizmos.DrawWireSphere(home, enemyData.guardRadius);
+        if (enemyData.leashRange > 0f)
         {
             Gizmos.color = new Color(1f, 0.5f, 0f);
-            Gizmos.DrawWireSphere(home, leashRange);
+            Gizmos.DrawWireSphere(home, enemyData.leashRange);
         }
     }
 #endif

@@ -355,6 +355,7 @@ public class VehicleWeaponSystem : MonoBehaviour
                     float projDamage = data.projectileData != null ? data.projectileData.damage : 10f;
                     Transform shooterRoot = _vehicle != null ? _vehicle.transform : transform.root;
                     projScript.Init(data.projectileData, finalFireDirection, sourceLayer, projDamage, targetPosition, shooterRoot);
+                    projScript.ThreatMultiplier = data.threatMultiplier;
                 }
 
                 projectile.SetActive(true);

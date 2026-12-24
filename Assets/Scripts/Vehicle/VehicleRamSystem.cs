@@ -350,7 +350,7 @@ public class VehicleRamSystem : MonoBehaviour
         // 1. 적 피해량 계산 및 적용
         float finalEnemyDamage = baseRamDamage + (absSpeed * speedDamageMultiplier);
         Vector3 ramHitDirection = transform.forward * Mathf.Sign(currentSpeed);
-        enemyHealth.TakeDamage(finalEnemyDamage, hitStunDuration, ramHitDirection);
+        enemyHealth.TakeDamage(finalEnemyDamage, hitStunDuration, ramHitDirection, _vehicle.transform);
 
         // 2. 적 넉백 및 경직 처리
         EnemyAI enemyAI = enemyHealth.GetComponent<EnemyAI>();
@@ -370,6 +370,8 @@ public class VehicleRamSystem : MonoBehaviour
             {
                 enemyAI.ApplyKnockback(ramDirection, knockback);
             }
+
+            enemyAI.NotifyRammed(absSpeed);
         }
 
         // 3. 차량 반동(Self-Damage) 피해 처리 (L 사이즈는 추가 반동 배율 적용)

@@ -10,6 +10,11 @@ public class EnemyHealth : MonoBehaviour
 
     public EnemySize Size => overrideSize ? overriddenSize : (enemyData != null ? enemyData.size : EnemySize.M);
 
+    /// <summary>
+    /// 남은 체력 비율 (0~1)
+    /// </summary>
+    public float HealthRatio => enemyData != null && enemyData.maxHealth > 0f ? Mathf.Clamp01(currentHealth / enemyData.maxHealth) : 1f;
+
     public string hitEffectPoolTag;
     private float currentHealth;
     private EnemyAI _enemyAI;
@@ -46,10 +51,14 @@ public class EnemyHealth : MonoBehaviour
     }
 
     /// <param name="hitDirection">타격 방향 (공격자 → 적). 피격 스파크/넉백 연출에 사용, 0이면 방향 없음</param>
-    public void TakeDamage(float damage, float hitStunDuration = 0f, Vector3 hitDirection = default)
+    /// <param name="attacker">공격한 유닛/차량의 루트 (적이 공격자에게 돌아서는 위협 대응에 사용). 알 수 없으면 null</param>
+    /// <param name="threatMultiplier">위협 대응 계산에 이 피해를 반영하는 비율 (WeaponData.threatMultiplier)</param>
+    public void TakeDamage(float damage, float hitStunDuration = 0f, Vector3 hitDirection = default, Transform attacker = null, float threatMultiplier = 1f)
     {
         if (!gameObject.activeInHierarchy) return; // 같은 프레임에 이미 죽어 비활성화된 경우 중복 처리 방지
 
+        float threatDamage = damage * threatMultiplier; // 기절 중 추가 피해는 위협 계산에 넣지 않음
+        if (_enemyAI != null) damage *= _enemyAI.DamageTakenMultiplier;
         currentHealth -= damage;
         CombatLog.Log($"{gameObject.name} took {damage} damage. Current health: {currentHealth}");
 
@@ -74,7 +83,7 @@ public class EnemyHealth : MonoBehaviour
         // 피격 즉시 어그로 (대기/복귀 중이던 적이 맞으면 추격 시작 + 주변 아군 전파)
         if (!isLethal && _enemyAI != null)
         {
-            _enemyAI.NotifyDamaged();
+            _enemyAI.NotifyDamaged(attacker, threatDamage);
         }
 
         // 경직 적용 후 재생 (넉백이 경직 해제 타이밍과 맞물리도록)
@@ -102,6 +111,7 @@ public class EnemyHealth : MonoBehaviour
     {
         CombatLog.Log($"{gameObject.name} has died.");
         // 여기에 죽음 애니메이션, 아이템 드랍 등의 로직 추가
+        if (_enemyAI != null) _enemyAI.NotifyDeath();
         gameObject.SetActive(false); // 이 코드가 OnDisable을 호출하여 EnemyManager에서 등록 해제합니다.
     }
 

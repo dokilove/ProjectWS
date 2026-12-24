@@ -40,6 +40,10 @@ MonoBehaviour:
   spawnableEnemies:
   - prefab: {fileID: 7814139772003403061, guid: 5259b48c224a6274f86ae7ae283782bd, type: 3}
     weight: 4
+  - prefab: {fileID: 598856302123619905, guid: 941a0009351c9584dbea418d33a492d6, type: 3}
+    weight: 2
+  - prefab: {fileID: 672091153067238171, guid: e49dc09463883d948bb552e0cc17c173, type: 3}
+    weight: 2
   - prefab: {fileID: 7814139772003403061, guid: 925e72915691fc146ad8aec096a9e9c7, type: 3}
     weight: 1
   initialGarrison: {x: 4, y: 5}

@@ -1,0 +1,42 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 158832244fcad7043aa4bb86570bd961, type: 3}
+  m_Name: SlimeEnemyData
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyData
+  size: 0
+  maxHealth: 60
+  moveSpeed: 3.5
+  canBeStunned: 1
+  stunResistance: 1
+  prioritizeVehicle: 1
+  unitPreferDistanceRatio: 0.5
+  detectionRange: 15
+  detectionRequiresLineOfSight: 1
+  viewAngle: 140
+  closeAwarenessRange: 6
+  alertAlliesRadius: 12
+  loseTargetRange: 40
+  leashRange: 60
+  guardRadius: 10
+  idleWanderInterval: {x: 3, y: 7}
+  idleSpeedMultiplier: 0.4
+  squadSpacing: 2
+  squadCatchUpDistance: 6
+  flankDistance: 8
+  flankAngle: 80
+  attacks:
+  - {fileID: 11400000, guid: 7108946ed2617af4cbe2c09b1b92cccd, type: 2}
+  combatMovement: 2
+  advanceStopDistance: 3
+  surroundDistance: 3.5
+  keepAwayDistance: 0
+  requireLineOfSight: 1

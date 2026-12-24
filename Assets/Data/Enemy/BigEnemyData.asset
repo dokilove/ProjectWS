@@ -17,3 +17,5 @@ MonoBehaviour:
   moveSpeed: 0.25
   canBeStunned: 1
   stunResistance: 0.5
+  attacks:
+  - {fileID: 11400000, guid: bec16d24d45d43b795a614fbb30a1390, type: 2}

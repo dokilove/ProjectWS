@@ -1,0 +1,59 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 158832244fcad7043aa4bb86570bd961, type: 3}
+  m_Name: BoarAlphaData
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyData
+  size: 2
+  maxHealth: 2500
+  moveSpeed: 3
+  canBeStunned: 0
+  stunResistance: 1
+  isAlpha: 1
+  commandRadius: 25
+  roarHealthRatios:
+  - 0.7
+  - 0.35
+  routFreezeTime: 1.5
+  routFleeTime: 5
+  routSpeedMultiplier: 1.5
+  groggyDamageMultiplier: 1.5
+  ramGroggyTime: 1.5
+  ramGroggyMinSpeed: 9.5
+  ramGroggyCooldown: 10
+  prioritizeVehicle: 1
+  unitPreferDistanceRatio: 0.5
+  threatDamageRatio: 0.1
+  threatWindow: 3
+  threatDuration: 5
+  detectionRange: 25
+  detectionRequiresLineOfSight: 1
+  viewAngle: 140
+  closeAwarenessRange: 6
+  alertAlliesRadius: 12
+  loseTargetRange: 40
+  leashRange: 60
+  guardRadius: 10
+  idleWanderInterval: {x: 3, y: 7}
+  idleSpeedMultiplier: 0.4
+  squadSpacing: 2
+  squadCatchUpDistance: 6
+  flankDistance: 8
+  flankAngle: 80
+  attacks:
+  - {fileID: 11400000, guid: b39ec89a72b22a84391203b44d125c2c, type: 2}
+  - {fileID: 11400000, guid: f1b3d84fec3e359439d66c17558148d8, type: 2}
+  - {fileID: 11400000, guid: 8ca09601b0965a84d85f1f5cf4c1f552, type: 2}
+  combatMovement: 1
+  advanceStopDistance: 2
+  surroundDistance: 3.5
+  keepAwayDistance: 0
+  requireLineOfSight: 1

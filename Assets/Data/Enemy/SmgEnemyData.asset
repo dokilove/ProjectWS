@@ -1,0 +1,42 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 158832244fcad7043aa4bb86570bd961, type: 3}
+  m_Name: SmgEnemyData
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyData
+  size: 0
+  maxHealth: 80
+  moveSpeed: 2.5
+  canBeStunned: 1
+  stunResistance: 1
+  prioritizeVehicle: 1
+  unitPreferDistanceRatio: 0.5
+  detectionRange: 20
+  detectionRequiresLineOfSight: 1
+  viewAngle: 140
+  closeAwarenessRange: 6
+  alertAlliesRadius: 12
+  loseTargetRange: 40
+  leashRange: 60
+  guardRadius: 10
+  idleWanderInterval: {x: 3, y: 7}
+  idleSpeedMultiplier: 0.4
+  squadSpacing: 2
+  squadCatchUpDistance: 6
+  flankDistance: 8
+  flankAngle: 80
+  attacks:
+  - {fileID: 11400000, guid: 3a50f1322ab416648bed03e2d1f3892d, type: 2}
+  combatMovement: 1
+  advanceStopDistance: 3
+  surroundDistance: 3.5
+  keepAwayDistance: 0
+  requireLineOfSight: 1

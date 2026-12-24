@@ -98,6 +98,11 @@ public class Projectile : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// 적의 위협 대응 계산에 이 탄환의 피해를 반영하는 비율. Init 이후에 무기가 지정합니다.
+    /// </summary>
+    public float ThreatMultiplier { get; set; } = 1f;
+
     // 오브젝트 풀에서 활성화될 때 호출될 함수 (targetPosition 및 shooter 지원)
     public virtual void Init(ProjectileData projectileData, Vector3 direction, int shooterGameObjectLayer, float overrideDamage, Vector3? targetPosition = null, Transform shooter = null)
     {
@@ -105,6 +110,7 @@ public class Projectile : MonoBehaviour
         shooterLayer = shooterGameObjectLayer;
         shooterTransform = shooter;
         _damage = overrideDamage;
+        ThreatMultiplier = 1f; // 풀에서 재사용될 때 이전 무기의 값이 남지 않도록
         currentLifespan = data != null ? data.lifespan : 5f;
 
         // 발사자 콜라이더 무시는 IsShooter()가 트리거/레이캐스트 단계에서 처리합니다.
@@ -530,7 +536,7 @@ public class Projectile : MonoBehaviour
         {
             float stunDuration = data != null ? data.hitStunDuration : 0.1f;
             Vector3 hitDirection = isExplosion ? other.transform.position - explosionCenter : moveDirection;
-            enemyHealth.TakeDamage(_damage, stunDuration, hitDirection);
+            enemyHealth.TakeDamage(_damage, stunDuration, hitDirection, shooterTransform, ThreatMultiplier);
 
             // 폭발 시 넉백 적용
             if (isExplosion && data != null && data.explosionKnockback > 0f)
