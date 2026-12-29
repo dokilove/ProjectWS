@@ -1453,7 +1453,7 @@ MonoBehaviour:
     CustomLookAtTarget: 0
   Lens:
     FieldOfView: 60
-    OrthographicSize: 16
+    OrthographicSize: 14.5
     NearClipPlane: 0.01
     FarClipPlane: 1000
     Dutch: 0
@@ -1859,7 +1859,7 @@ Camera:
   far clip plane: 1000
   field of view: 60
   orthographic: 1
-  orthographic size: 10
+  orthographic size: 8.5
   m_Depth: -1
   m_CullingMask:
     serializedVersion: 2
@@ -10777,7 +10777,7 @@ MonoBehaviour:
     CustomLookAtTarget: 0
   Lens:
     FieldOfView: 60
-    OrthographicSize: 10
+    OrthographicSize: 8.5
     NearClipPlane: 0.01
     FarClipPlane: 1000
     Dutch: 0
