@@ -4,6 +4,7 @@
 import bpy, bmesh, sys, os, math
 import numpy as np
 from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
 ARGS=sys.argv[sys.argv.index('--')+1:]; BASE, OUT = ARGS[:2]
 S = 0.003
 # SD 비율: 관절 높이를 SD 유니티짱(Marie) 실측에 맞춤. 전체 501, 턱 314, 어깨 292, 골반 170, 무릎 98
@@ -203,9 +204,10 @@ def w_cape(p):   # 옆은 팔을, 앞자락 끝은 그 절반만 따라가 소�
     q=side(p); f=fp(p); a=math.degrees(math.atan2(abs(f[0]),2-f[1])); t=(1-float(sstep(90,140,a)))*(1-.5*float(sstep(80,35,a)))*float(sstep(45,80,math.hypot(f[0],f[1]-2)))
     return norm({'Spine2':1-t,q+' UpperArm':t})
 def w_skirt(p):   # 치마와 재킷 밑단이 허벅지를 따라감. 앞쪽은 많이, 뒤쪽은 덜
-    t=float(np.clip((236-p[2])/42,0,1))*float(np.interp(p[1],[-30,35],[.92,.45])); l=float(sstep(-34,34,p[0]))
+    t=float(np.clip((236-p[2])/42,0,1))*float(np.interp(p[1],[-30,0,40],[.95,.86,.48])); l=float(sstep(-34,34,p[0]))
     return norm({'Pelvis':1-t,'L Thigh':t*l,'R Thigh':t*(1-l)})
-def w_jacket(p): return w_skirt(p) if p[2]<236 else w_spine(p)
+def w_jacket(p): return lerpw(w_skirt(p),w_spine(p),float(np.clip((p[2]-222)/28,0,1)))   # 골반에서 허리로 끊김 없이 넘어감
+W_BELT=w_spine((0,0,290))   # 벨트와 버클은 휘지 않고 한 몸으로 움직이고, 접히는 것은 위아래 천이 맡음
 
 # ---------------------------------------------------------------- 얼굴
 SK='fce6e0'; SKS='edc8c2'
@@ -475,8 +477,8 @@ neck_mesh()
 def leg_paint(U,V,X,Y,Z):
     c=flat(U,SK); Zf=fz(Z); c=mix(c,hexc('e6bcb9'),sstep(122,146,Zf)*.85); f=(np.abs(U-.5)<.25); return mix(c,hexc('f7c9c3'),np.exp(-((U-.5)/.075)**2-((Zf-103)/5)**2)*f*.6)
 el=lambda z,cx,cy,r,ry,n:[np.array([cx+r*math.sin(t),cy-ry*math.cos(t),z]) for t in np.linspace(-math.pi,math.pi,n+1)]
-# 무릎·팔꿈치: SD 유니티짱의 분할을 그대로 사용 (extract_joints.py 로 추출, 유니티짱 라이선스 적용 데이터)
-def joint(part,m,size,painter,wf,ax0,ax1,ext,scale=1.,keep=None,level=None):
+# 팔꿈치는 SD 유니티짱의 분할을 그대로, 무릎은 같은 겉면을 고른 격자로 다시 나눠 사용 (extract_joints.py 로 추출, 유니티짱 라이선스 적용 데이터)
+def joint(part,m,size,painter,wf,ax0,ax1,ext,scale=1.,keep=None,level=None,regrid=None,shape=None):
     # ext(p): 위쪽 가장자리 고리를 안쪽 링으로 늘릴 위치. UV 는 축 둘레 각도 x 축 방향
     ax0=np.array(ax0,float); d=np.array(ax1,float)-ax0; Ln=np.linalg.norm(d); d/=Ln; V=[np.array(p,float) for p in m['V']]; F=[list(f) for f in m['F']]
     V=[ax0+d*((p-ax0)@d)+(p-ax0-d*((p-ax0)@d))*scale for p in V]
@@ -497,6 +499,16 @@ def joint(part,m,size,painter,wf,ax0,ax1,ext,scale=1.,keep=None,level=None):
         F=[[k for n_,k in enumerate(f) if k not in f[:n_]] for f in F]
     for i in top: new[i]=len(V); V.append(np.array(ext(V[i]),float))
     F+=[[j,i,new[i],new[j]] for i,j in zip(top,top[1:]+top[:1])]
+    if regrid:   # 겉면을 높이별로 재서 고른 사각형 격자로 다시 나눔. regrid: (높이 목록, 둘레 칸 수, 마지막 고리를 축 방향으로 내릴 높이)
+        zs,n,zb=regrid; bt=BVHTree.FromPolygons([Vector(p) for p in V],F); G=[]
+        for z in zs:
+            hit=lambda c,t:bt.ray_cast(Vector((c[0],c[1],z)),Vector((math.sin(t),-math.cos(t),0)))[0]
+            c=ax0[:2]+d[:2]*((z-ax0[2])/d[2])
+            for _ in range(4): q=np.array([hit(c,t)[:2] for t in np.linspace(0,2*math.pi,24,endpoint=False)]); c=(q.min(0)+q.max(0))/2
+            G.append([np.array(hit(c,-math.pi+2*math.pi*j/n)) for j in range(n)])
+            if shape: G[-1]=[shape(q,c,z,-math.pi+2*math.pi*j/n) for j,q in enumerate(G[-1])]
+        m_=np.mean(G[-1],axis=0); G.append([m_+(p-m_)*.78+d*((zb-zs[-1])/d[2]) for p in G[-1]])   # 부츠를 뚫지 않게 안으로 줄임
+        V=[p for r_ in G for p in r_]; F=[[i*n+j,i*n+(j+1)%n,(i+1)*n+(j+1)%n,(i+1)*n+j] for i in range(len(zs)) for j in range(n)]
     e1=np.cross(d,[0,1.,0]); e1/=np.linalg.norm(e1); e2=np.cross(e1,d); e2=e2 if e2[1]>0 else -e2
     T=[(p-ax0)@d for p in V]; lo,hi=min(T),max(T); A=[math.atan2((p-ax0)@e1,-(p-ax0)@e2)/(2*math.pi)+.5 for p in V]
     r=part.at.alloc(*size); g=np.array([[ax0+d*t+20*(math.sin(a)*e1-math.cos(a)*e2) for a in np.linspace(-math.pi,math.pi,13)] for t in np.linspace(lo,hi,9)]); g[...,2]=unz(g[...,2]); part.at.paint(r,g,painter)
@@ -505,19 +517,29 @@ def joint(part,m,size,painter,wf,ax0,ax1,ext,scale=1.,keep=None,level=None):
         a=[A[i] for i in f]; a=[x+1 if max(a)-x>.5 else x for x in a]; UV.append([part.at.uv(r,min(.995,x),(T[i]-lo)/(hi-lo)) for x,i in zip(a,f)])
     part.add([np.array([p[0],p[1],float(unz(p[2]))]) for p in V],F,UV,wf,mirror=True)
 LEG0=[list(p) for p in JT['leg']['V']]
-def leg_ext(p): t=math.atan2(p[0]-44,-(p[1]+22)); return (40+22.5*math.sin(t),-16-27*math.cos(t),163)
+def leg_ext(p): t=math.atan2(p[0]-44,-(p[1]+22)); return (39+18.5*math.sin(t),-14-21.5*math.cos(t),163)   # 치마에 가려지는 윗부분은 가늘게 해 치마를 뚫지 않게 함
 JT['leg']['V']=[[52+(x-52)*k,2+(y-2)*k,z] for x,y,z in JT['leg']['V'] for k in [1 if z>66 else .72]]   # 부츠 속에 숨는 종아리는 가늘게
-joint(FACE,JT['leg'],(200,160),leg_paint,w_leg,(42,-14,166),(52,2,40),leg_ext,keep=lambda p:p[2]>64,level=125)
+def leg_shape(p,c,z,t):   # 허벅지는 가장 굵은 곳이 꺾이지 않게 둥글리고, 무릎은 앞을 살짝 내밀고 그 위아래와 오금을 조금 들어가게 함
+    k=float(np.interp(z,[118,133,142,151,162],[1,.965,1.035,1.05,1])); g=lambda a,w:math.exp(-((z-a)/w)**2); f=math.exp(-(t/.75)**2); b=math.exp(-((math.pi-abs(t))/.8)**2)
+    dy=float(np.interp(z,[74,85,94.5,101.5,108.5,118,133,142,151,162],[0,2.5,6,8.5,9,8.8,9.3,7,4,.5]))   # 앞으로 나와 있던 허벅지·무릎을 뼈 위치로 당겨 S 자로 휘어 보이지 않게 함
+    return np.array([c[0]+(p[0]-c[0])*k,c[1]+(p[1]-c[1])*k+dy-f*(1.9*g(104,7)-.9*g(88,7)-.7*g(119,6))-b*1.1*g(101,8),p[2]])
+joint(FACE,JT['leg'],(200,160),leg_paint,w_leg,(42,-14,166),(52,2,40),leg_ext,keep=lambda p:p[2]>64,level=125,shape=leg_shape,regrid=((162.5,151,142,133,118,108.5,101.5,94.5,85,74,65),12,50))
 # 유니티짱 종아리 단면 실측 (높이, x 최소/최대, y 최소/최대). 부츠가 이 선을 따라 발목까지 완만하게 이어짐
 LS=np.array([(16,37,61,-12.5,18.2),(20,36.7,62,-11.8,17.8),(25,36.4,63.2,-12,18.1),(30,36.4,64.5,-13.2,18.3),(36,36.5,66,-14.4,18.6),(42,35.9,67.6,-16.1,18.9),(48,35.1,69,-18.2,19.1),(54,34.3,70.4,-20.3,19.2),(60,33.4,71.9,-22.5,19.3),(66,32.9,72.4,-25,19.4),(72,32.5,73,-27.6,18.3),(78,32,72.4,-31.2,16.9),(86,30.5,70.8,-35.6,13.3)],float)
 def leg_sec(z,m): a,b,c,d=[float(np.interp(z,LS[:,0],LS[:,k])) for k in range(1,5)]; return ((a+b)/2,(c+d)/2,(b-a)/2*1.04+m,(d-c)/2*1.04+m)
 
 # ---------------------------------------------------------------- 의상
 OL,OLD,LINE='857a5b','675d43','3b3226'; BR,BRD='614644','49322f'
-JK=[(396,17,18,17),(386,34,29,24),(372,41,37,29),(350,42,44,32),(325,40,44.5,32),(302,42,45.5,33),(279,46,49,36),(255,55,57,45),(230,63,63,52),(211,69,68,57)]
+# 재킷 단면 (높이, 반폭, 앞, 뒤). 가슴이 가장 나오고 벨트 위에서 천이 살짝 얹힌 뒤 허리에서 잘록해짐. 가로줄은 척추 관절(245, 285, 325) 둘레에 몰아 접힐 자리를 만듦
+JK=[(396,17,18,17),(386,34,29,24),(372,41,37,29),(359,43,41.5,31.5),(345,43.5,45.5,33),(328,41.5,45,32.5),(314,41.8,46,33),(303,39.5,43,31),(279,44.5,47,34.5),(264,50.5,53,40),(248,56.5,58.5,46.5),(230,62.5,63,52),(211,69,68,57)]
+JA=[rad(a) for a in (0,17,36,58,84,113,146,180)]; JA=[-a for a in JA[:0:-1]]+JA   # 세로줄: 보이는 앞쪽은 촘촘히, 코트에 가리는 등쪽은 성기게
 def T(cx,cy): return (cx/3+95-265,584-(cy/3+175))
+def drape(c,d,w,m,dk='5f5539',lt='978c6a'):   # 천 주름 하나: 접힌 선(d=0)에서 +쪽으로 번지는 그늘과 -쪽의 밝은 면
+    c=mix(c,hexc(lt),np.exp(-((d+.45*w)/(.38*w))**2)*m*.55); return mix(c,hexc(dk),sstep(-.12*w,.06*w,d)*sstep(w,0,d)*m)
 def paint_jacket(U,V,X,Y,Z):
     f=(Y<0)*1.; c=flat(U,OL); c=mix(c,hexc(OLD),sstep(26,46,np.abs(X))*(Z>300)*.6); c=mix(c,hexc(OLD),sstep(282,272,Z)*sstep(262,274,Z)*.7); c=mix(c,hexc(OLD),sstep(360,385,Z)*.6)
+    for a_,z0,sl,m in ((24,292,.35,.5),(40,300,.5,.45)): c=drape(c,(Z-z0+sl*(np.abs(X)-a_)+2*(X>0))/5,1.,np.exp(-((np.abs(X)-a_)/9)**2)*f*m)   # 벨트 위에서 눌린 주름
+    for a_,m in ((14,.45),(50,.5)): q=np.clip((274-Z)/62,0,1); c=drape(c,(np.abs(X)-a_-6*q)/11,.2+.8*q,sstep(0,.3,q)*f*m)   # 벨트 밑에서 퍼지는 주름
     st=lambda pts,w=.55,cl=False:stroke(X,Z,[T(*p) for p in pts],w,closed=cl)*f
     # 여밈선, 앞트임
     c=mix(c,hexc(LINE),st([(480,130),(472,330)])*.8); c=mix(c,hexc(LINE),st([(476,395),(480,470),(493,513)])*.9)
@@ -538,37 +560,46 @@ def paint_jacket(U,V,X,Y,Z):
     bk=[T(470,240),T(492,217),T(522,240),T(500,266)]; c=mix(c,hexc('c9bfae'),stroke(X,Z,bk,.9,closed=True)*f)
     c=mix(c,hexc(LINE),ln(Z-213.5,.4)*.6*(1-sl)); c=mix(c,hexc(LINE),sstep(212.2,211.2,Z))
     return c
-def rows(T_,n): return [[ring(W,D,B,t,z) for t in np.linspace(-math.pi,math.pi,n+1)] for z,W,D,B in T_]
-BODY.grid(rows([q for q in JK if q[0] not in (350,255)],16),(400,330),paint_jacket,w_jacket,closed=True,drop=lambda p:p[1]>14 and p[2]>300)
+def rows(T_): return [[ring(W,D,B,t,z) for t in JA] for z,W,D,B in T_]
+BODY.grid(rows(JK),(400,330),paint_jacket,w_jacket,closed=True,drop=lambda p:p[1]>14 and p[2]>300)
+# 치마: 정면 가운데 판에서 좌우로 접혀 나가는 대칭 주름 10개 (유니티짱처럼 판마다 실제로 접힘). 판 바깥 모서리 E -> 판 밑으로 접힌 골 C -> 다음 판 가운데 M
+SKC=[(0,'M')]+[(a,k) for e in (18,54,90,126,162) for a,k in ((e,'E'),(e,'C'),(e+18,'M'))]; SKC=[(-a,k) for a,k in SKC[:0:-1]]+SKC
 def paint_skirt(U,V,X,Y,Z):
-    c=flat(U,'756a4d'); a=np.arctan2(X,-Y); c=mix(c,hexc('4c432f'),sstep(200,214,Z)*.85)
-    for k in range(10):
-        a0=-math.pi+(k+.5)*2*math.pi/10; d=(a-a0+math.pi)%(2*math.pi)-math.pi
-        c=mix(c,hexc('574d37'),((d>0)&(d<.2))*(1-d/.2)*.8); c=mix(c,hexc(LINE),ln(d*70,.6)*.9)
-    return mix(c,hexc(LINE),ln(Z-172,.6)*.8)
-sk=[]   # 실제로 접힌 주름 10개: 바깥 모서리 -> 안쪽으로 꺾임 -> 완만하게 다음 모서리로
-for z,W,D,B in ((232,60,59,49),(205,69,67,56),(171,83,78,67)):
-    row=[]; q=(232-z)/61
-    for k_ in range(10):
-        a0=-math.pi+(k_+.5)*2*math.pi/10
-        for a,m in ((a0,1+.035*q),(a0+.13,1-.06*q)): row.append(ring(W*m,D*m,B*m,a,z))
-    row.append(row[0].copy()); sk.append(row)
-BODY.grid(sk,(380,110),paint_skirt,w_skirt,closed=True)
-BODY.grid([[p*np.array([k,k,0])+np.array([0,0,z]) for p in sk[2]] for k,z in ((1,171),(0,196))],(24,24),dark('332c22'),w_skirt,closed=True,flip=True)
+    c=flat(U,'756a4d'); u=U*(len(SKC)-1)
+    for j,(a,k) in enumerate(SKC):
+        if k!='C': continue
+        sg=1 if a>0 else -1; d=(u-j)*sg   # d<0: 접혀 들어간 면, d>0: 골에서 다음 판으로
+        c=mix(c,hexc('4c432f'),((d<=0)&(d>=-1))*1.); c=mix(c,hexc('534a34'),(d>0)*np.clip(1-d/1.1,0,1)**1.5*(.55+.35*V)*(d<1.1))
+        c=mix(c,hexc('857a5a'),np.exp(-((d+1.35)/.28)**2)*(d<-1)*.6); c=mix(c,hexc(LINE),ln(d+1,.035,.03)*.55)
+    c=mix(c,hexc('4c432f'),sstep(198,213,Z)*.85)
+    return mix(c,hexc(LINE),sstep(.975,.985,V)*.8)
+sk=[]
+for z,W,D,B in ((222,58.5,57.5,47.5),(205,67.3,65.3,54.5),(171,83,78,67)):
+    q=(232-z)/61; row=[]
+    for a,k in SKC:
+        m,da,dz={'E':(1+.045*q**3,0,-1.2),'C':(1-.1*q,.03*(1-q)-.07*q,1.6),'M':(1+.005*q,0,-.4)}[k]
+        row.append(ring(W*m,D*m,B*m,rad(a)+da*(1 if a>0 else -1),z+dz*q**2))
+    row[-1]=row[0].copy(); sk.append(row)
+BODY.grid(sk,(380,110),paint_skirt,w_jacket,closed=True)
+BODY.grid([sk[2],[np.array([0,0,196.]) for _ in sk[2]]],(24,24),dark('332c22'),w_skirt,closed=True,flip=True)
 # 벨트
 def paint_belt(U,V,X,Y,Z):
     c=flat(U,'65463f'); c=mix(c,hexc('7d5a51'),ln(V-.35,.12,.2)*.6); c=mix(c,hexc('35231f'),1-sstep(.03,.1,np.minimum(V,1-V))); return mix(c,hexc('452e29'),ln(V-.16,.02,.03)*.6+ln(V-.84,.02,.03)*.6)
-BODY.grid(rows([(302.5,41.5,45,32.5),(302,44.8,48.5,36),(279,48.8,52,39),(278.5,45.5,48.5,35.5)],16),(300,44),paint_belt,w_spine,closed=True)
+BODY.grid(rows([(302.5,39.8,43.3,31.3),(302,43,46.5,34.5),(279,47.6,50.3,37.8),(278.5,44.5,47,34.5)]),(300,44),paint_belt,lambda p:W_BELT,closed=True)
 def box(part,c,r,u,n,hx,hz,d,colr,wf,mirror=False,taper=1.):
     c,r,u,n=[np.array(q,float) for q in (c,r,u,n)]
     P=[[c+r*x*k+u*z*k+n*e for x,z in ((-hx,-hz),(hx,-hz),(hx,hz),(-hx,hz),(-hx,-hz))] for e,k in ((0,1),(d,taper))]
     part.grid(P,(16,16),dark(colr) if isinstance(colr,str) else colr,wf,closed=True,cap1=True,mirror=mirror)
 X_,Z_,F_=(1,0,0),(0,0,1),(0,-1,0)
-for cx,cz,hx,hz in ((0,304.6,12.5,2.4),(0,276.4,12.5,2.4),(-10.7,290.5,1.9,12),(10.7,290.5,1.9,12),(-3,290.5,6,1.2)): box(BODY,(cx,-50+(290-cz)*.12,cz),X_,Z_,F_,hx,hz,4.2,'b3aba6',w_spine,taper=.93)
+# 버클: 벨트 앞면의 기울기를 따르는 사각 틀 하나 + 걸쇠. 단면은 바깥 뒤 -> 바깥 앞 -> 안쪽 앞 -> 안쪽 뒤
+BKY=lambda z,e:-(46.5+(302-z)*.165)-e   # 벨트 앞면에서 e 만큼 앞으로 나온 y
+def paint_buckle(U,V,X,Y,Z): c=mix(flat(U,'bdb5b0'),hexc('7d7673'),1-sstep(.3,.36,V)); c=mix(c,hexc('6b6461'),sstep(.64,.7,V)); return mix(c,hexc('d6d0cb'),np.exp(-((V-.42)/.04)**2)*.7)
+BODY.grid([[np.array([x*hx,BKY(290.5+y*hz,e),290.5+y*hz]) for x,y in ((-1,-1),(1,-1),(1,1),(-1,1),(-1,-1))] for hx,hz,e in ((12.4,13.4,-2.4),(11.9,12.9,2.6),(9.2,10.1,2.6),(9.2,10.1,-.8))],(96,30),paint_buckle,lambda p:W_BELT,closed=True)
+box(BODY,(-2.6,BKY(290.5,.2),290.5),X_,(0,.163,.987),(0,-.987,.163),7.6,1.3,3.2,'a8a09b',lambda p:W_BELT,taper=.9)
 def button(z,y):
     P=[[np.array([-1+r*math.sin(t),-y-e,z+1.26*r*math.cos(t)]) for t in np.linspace(0,2*math.pi,7)] for r,e in ((4,0),(3.2,2.4))]
-    BODY.grid(P,(20,20),lambda U,V,X,Y,Z:mix(flat(U,'d3a64a'),hexc('8a6524'),1-sstep(0,.45,V)),w_spine,closed=True,cap1=True)
-for z,y in ((346,43.5),(311,44.5),(266,52.5)): button(z,y)
+    BODY.grid(P,(20,20),lambda U,V,X,Y,Z:mix(flat(U,'d3a64a'),hexc('8a6524'),1-sstep(0,.45,V)),lambda p:w_jacket((0,0,z)),closed=True,cap1=True)
+for z,y in ((345,45),(313,45.4),(265,52.2)): button(z,y)
 # 셔츠 깃, 넥타이
 def arc(W,D,B,ae,n,zf): return [ring(W,D,B,a,zf(a)) for a in np.linspace(ae,2*math.pi-ae,n)]
 fr=lambda a,p=2:max(0,math.cos(a))**p
@@ -587,20 +618,26 @@ def coat_pts():
     for i,(z,W,D,B,ae,dr) in enumerate(CT):
         row=[]; q=max(0,(276-z)/133)
         for a in np.linspace(ae,2*math.pi-ae,n+1):
-            k=1+.035*q*math.cos(4*(a-math.pi)); jb=round(abs(a-math.pi)/((math.pi-ae)/9)); k+={1:.03,2:-.17,3:.02}.get(jb,0)*min(1,max(0,(262-z)/60)); s=abs(a-math.pi)/(math.pi-ae)
-            p=ring(W*k,D*k,B*k,a,z-dr*float(sstep(.62,1,np.array(s)))-(3*math.sin(a)**2 if dr else 0)); row.append(p)
+            k=1+.035*q*math.cos(4*(a-math.pi)); jb=round(abs(a-math.pi)/((math.pi-ae)/9)); pl=min(1,max(0,(262-z)/60)); k+={1:.05,2:-float(np.interp(z,[143,182,220],[.16,.11,.13])),3:.03}.get(jb,0)*pl; s=abs(a-math.pi)/(math.pi-ae)
+            if jb==2: a=math.pi+(a-math.pi)*(1-.3*pl)   # 골을 안쪽 모서리 바로 밑으로 당겨, 천이 접혀 들어간 맞주름이 되게 함
+            p=ring(W*k,D*k,B*k,a,z-dr*float(sstep(.62,1,np.array(s)))-(3*math.sin(a)**2 if dr else 0)+({1:-1.5,2:4.,3:-1.}.get(jb,0) if dr else 0)); row.append(p)
         out.append(row)
     return out
 def paint_coat(U,V,X,Y,Z):
     c=flat(U,OL); c=mix(c,hexc('766b4e'),sstep(200,310,Z)*.8); c=mix(c,hexc('4d4430'),sstep(284,306,Z)*.85)
     e=np.minimum(U,1-U)*2
-    for k,w in ((.36,.4),(.62,.5),(.8,.35)): c=mix(c,hexc('6d6247'),np.exp(-((e-k)/.035)**2)*sstep(300,190,Z)*w)
+    s_=U*18-9; j=np.abs(s_); t=np.clip((262-Z)/119,0,1); c=mix(c,hexc('766b4d'),sstep(185,143,Z)*.45)
+    for a_,b_,w,z0,m in ((3.9,.25,.85,232,.6),(5.35,.1,.7,262,.5),(7.35,.3,.75,240,.55)):   # 허리에서 밑단으로 벌어지는 주름. 좌우를 조금 어긋나게 해 기계적으로 보이지 않게 함
+        zz=z0-9*(s_>0); q=np.clip((zz-Z)/(zz-143),0,1); c=drape(c,j-(a_+b_*q+.18*(s_>0)),.15+w*q,sstep(0,.3,q)*m)
+    for a_,z0,sl,m in ((4.6,262,7.,.5),(6.3,266,-6.,.45)):   # 겨드랑이 밑에서 당겨지는 짧은 주름
+        c=drape(c,(Z-z0-sl*(j-a_))/6,1.,np.exp(-((j-a_)/.75)**2)*m)
     c=mix(c,hexc('5b5139'),ln(e-.055,.004,.004)*.7); c=mix(c,hexc(LINE),1-sstep(.004,.012,e))
     # 옆 사선 주머니
     pk=[(-10,240),(32,246),(44,200),(4,192)]; m=(np.abs(X)>50); c=mix(c,hexc(LINE),stroke(Y,Z,pk,.5,closed=True)*m*.7); c=mix(c,hexc(LINE),stroke(Y,Z,[(-7,228),(35,234)],.4)*m*.6)
-    # 뒤 맞주름: 안으로 접힌 어두운 삼각 면
-    j=np.abs(U*18-9); t=np.clip((262-Z)/119,0,1); cw=18+18*t; d1=(j-1)*cw; d2=(np.interp(Z,[143,182,220,248,262],[3,2.85,2.46,1.68,1.1])-j)*cw; on=sstep(262.5,261,Z)   # 1번 열에서 시작해 밑단에서 3번 열까지 벌어짐 (접힌 면 위에서도 뒤에서 볼 때 곧은 선이 되는 위치)
-    c=mix(c,hexc('4a422f'),np.clip(np.minimum(d1,d2)/.5+.5,0,1)*on*.85); c=mix(c,hexc(LINE),np.maximum(ln(d1,.6)*(d2>-.6),ln(d2,.75)*(d1>-.6))*on*.8)
+    # 뒤 맞주름: 안으로 접혀 들어간 그늘
+    jo=np.interp(Z,[143,182,220,248,262],[3.1,2.9,2.5,1.75,1.1]); on=sstep(263,256,Z)   # 접힌 모서리(1번 열)에서 가장 어둡고 바깥으로 갈수록 옅어짐
+    c=mix(c,hexc('968b69'),np.exp(-((j-.72)/.2)**2)*sstep(262,225,Z)*.5)
+    c=mix(c,hexc('453d2a'),sstep(.985,1.02,j)*(1-sstep(1+.4*(jo-1),jo,j))*on*.9); c=mix(c,hexc(LINE),ln((j-1)*(18+18*t),.55)*on*.8)
     return mix(c,hexc(LINE),sstep(.992,.997,V))
 # 진동 둘레: 1~4행, 2~5열(반대쪽은 13~16열)의 면 9개를 비우고 그 둘레 12점에 소매를 바로 이음. 재킷에 가려지는 위쪽 안감은 만들지 않음
 ARMC=np.array([48,2,276.])
@@ -612,7 +649,10 @@ CP=[(397,21,25,21,.92,0),(390,38,35,30,.66,2),(378,66,44,41,.66,6),(355,83,53,53
 def cape_pts(): return [[ring(W,D,B,a,z+up*math.sin(a)**2) for a in np.linspace(ae,2*math.pi-ae,17)] for z,W,D,B,ae,up in CP if z!=390]
 def paint_cape(U,V,X,Y,Z):
     c=flat(U,BR); e=np.minimum(U,1-U)*2; c=mix(c,hexc('6f5250'),np.exp(-((V-.42)/.16)**2)*.6); c=mix(c,hexc(BRD),sstep(.62,1,V)*.45)
-    for k in (.45,.72,1.): c=mix(c,hexc('523a38'),np.exp(-((e-k)/.03)**2)*V*.7)
+    c=mix(c,hexc('452e2f'),sstep(.34,.12,V)*.55)   # 깃 밑 그늘
+    for k,v0,w,m in ((.30,.45,.075,.6),(.52,.3,.10,.75),(.76,.38,.095,.75)):   # 어깨에서 밑단으로 벌어지는 주름
+        q=np.clip((V-v0)/(1-v0),0,1); c=drape(c,e-k-.03*q*(k-.5)-.02*(U>.5),.02+w*q,sstep(0,.35,q)*m,'472f31','7d5e5a')
+    q=np.clip((V-.35)/.65,0,1); c=drape(c,U-.512-.012*q,.01+.05*q,sstep(0,.4,q)*.6,'472f31','7d5e5a')   # 등 가운데는 한 줄만
     c=mix(c,hexc('8a6a64'),ln(V-.915,.004,.005)*.8*(e>.06)+ln(e-.06,.004,.005)*.8*(V<.915)); return mix(c,hexc('2b1b1a'),np.maximum(1-sstep(.006,.016,e),sstep(.982,.992,V)))
 BODY.grid(cape_pts(),(500,190),paint_cape,w_cape,thick=3,inner=((90,50),dark('392927')))
 def paint_collar(U,V,X,Y,Z):
@@ -621,7 +661,11 @@ BODY.grid([arc(22,26,23,.80,13,lambda a:402-4*fr(a)),arc(29,33,28,.76,13,lambda 
 # 소매
 A=np.array(JF['Hand'],float)-np.array(JF['UpperArm']); A/=np.linalg.norm(A); AY=np.cross(A,[0,1,0]); AY/=np.linalg.norm(AY); AX=np.cross(AY,A)
 sh=np.array(JF['UpperArm'],float)
-def sleeve_paint(U,V,X,Y,Z): return mix(mix(flat(U,OL),hexc('4f4631'),1-sstep(.25,.55,V)),hexc('6b6146'),ln(V-.78,.03,.05)*.7)
+def sleeve_paint(U,V,X,Y,Z):   # U: .5 겨드랑이 쪽, 0/1 어깨 위쪽, .25 앞. V: 어깨 -> 소맷단 (팔꿈치 .65)
+    u=np.abs(U-.5)*2; c=flat(U,OL); c=mix(c,hexc('91866a'),sstep(.55,.95,u)*sstep(.35,.6,V)*.6); c=mix(c,hexc('665c41'),sstep(.5,.05,u)*.6)
+    for uc,v0,sl,w,m in ((.27,.60,.30,.11,.7),(.30,.72,-.25,.10,.65),(.70,.66,.28,.10,.5),(.62,.80,-.2,.08,.45)):   # 팔꿈치 안쪽으로 모이는 주름
+        c=drape(c,V-v0-sl*(U-uc),w,np.exp(-((U-uc)/.15)**2)*m)
+    c=mix(c,hexc('6b6146'),sstep(.90,.99,V)*.6); return mix(c,hexc('4f4631'),1-sstep(.25,.55,V))
 def cuff_ring(t,r): return [sh+A*t+AX*r*math.sin(x)-AY*r*math.cos(x) for x in np.linspace(0,2*math.pi,13)[:-1]]
 CUFF=((78,17),(79,22),(101,21.8),(102.5,21),(102.5,14.6)); SHIRT=((102.5,14.6),(108,15),(108,13),(99,12))   # 이웃한 고리를 똑같이 맞춰 한 덩어리로 붙음
 def sleeve():   # 코트 진동 둘레 -> 어깨 -> 유니티짱 팔꿈치 분할 -> 소맷단 첫 고리
@@ -648,7 +692,9 @@ def sleeve():   # 코트 진동 둘레 -> 어깨 -> 유니티짱 팔꿈치 분�
         a=[an[i] for i in f]; a=[x+1 if max(a)-x>.5 else x for x in a]; UV.append([BODY.at.uv(rg,min(.995,x),min(1,max(0,((V[i]-sh)@A+4)/91))) for x,i in zip(a,f)])
     BODY.add([np.array([p[0],p[1],float(unz(p[2]))]) for p in V],F,UV,wf,mirror=True)
 sleeve()
-def cuff_paint(U,V,X,Y,Z): return mix(mix(flat(U,'8a7f60'),hexc(LINE),1-sstep(.02,.06,np.minimum(V,1-V))),hexc(LINE),ln(V-.55,.006,.012)*.8)
+def cuff_paint(U,V,X,Y,Z):
+    u=np.minimum(U,1-U)*2; c=mix(mix(flat(U,'8a7f60'),hexc('988d6c'),sstep(.5,.9,u)*.5),hexc('675d42'),sstep(.42,.05,u)*.65)   # 팔 아래쪽 그늘, 위쪽 밝은 면
+    return mix(mix(c,hexc(LINE),1-sstep(.02,.06,np.minimum(V,1-V))),hexc(LINE),ln(V-.55,.006,.012)*.8)
 for rs,size,pt_ in ((CUFF,(200,56),cuff_paint),(SHIRT,(60,16),dark('ddd5d0'))): BODY.tube([sh+A*t for t,_ in rs],[AX*q for _,q in rs],[AY*q for _,q in rs],12,size,pt_,w_arm,mirror=True,fin=True)
 # 장갑
 wr=np.array(JF['Hand'],float); H=np.array([.78,-.02,-.62]); H/=np.linalg.norm(H); HT_=np.cross(H,[0,1,0]); HT_/=np.linalg.norm(HT_); HW=np.cross(HT_,H)
@@ -719,17 +765,26 @@ def hand_mesh():
 hand_mesh()
 # 부츠
 # 부츠: 다리 중심선을 따라가는 12각 통 + 발. 밑창·몸통·끈·접힌 단은 이웃한 고리를 똑같이 맞춰 한 덩어리로 붙음. 끈 무늬는 둘레(U) 기준으로 그려 곡면을 따라감
-BT=[(z,)+leg_sec(z,m) for z,m in ((56.5,1.2),(50,1.2),(42,1.2),(31,1.3),(21,1.6))]+[(12,48.6,-.3,14.2,20.3),(5,48.2,-.8,14.2,20.9)]
+def foot(z,cx,r,yf,yb,n=12):   # 발 단면: 앞코(yf)와 뒤꿈치(yb)를 따로 정하고 앞쪽은 더 둥글게
+    R=[]
+    for t in np.linspace(-math.pi,math.pi,n+1):
+        sn,cs=math.sin(t),math.cos(t); R.append(np.array([cx+r*math.copysign(abs(sn)**(.8 if cs>0 else 1),sn),-cs*(-yf if cs>0 else yb),z]))
+    return R
+# 발목(26)에서 잘록해졌다가 발등과 뒤꿈치로 퍼짐
+BT=[el(z,*leg_sec(z,m),12) for z,m in ((56.5,1.2),(50,1.2),(42,1.))]+[foot(*a) for a in ((34,50,14.9,-14.2,18),(26,49.2,13.7,-14,16.4),(19,48.6,14,-18.6,18.4),(12.5,48.3,14.6,-24,19.8),(5,48.2,14.6,-25.6,19.4))]
 def paint_boot(U,V,X,Y,Z):
     Zf=fz(Z); x=(U-.5)*2*math.pi*19; f=(np.abs(x)<22)*1.; c=flat(U,'6b4c47'); c=mix(c,hexc('80605a'),np.exp(-((x-15)/4)**2)*(Zf>34)*.5); c=mix(c,hexc('553934'),sstep(.30,.36,np.abs(U-.5))*.45)
     c=mix(c,hexc('5a3d38'),((np.abs(x)<8)&(Zf>33))*.7); zs=np.linspace(56,33,5)
     for a,b in zip(zs[:-1],zs[1:]):
         for sg in (1,-1): c=mix(c,hexc('2a1a18'),stroke(x,Zf,[(-6.5*sg,a),(6.5*sg,b)],.75)*f)
     for sg in (1,-1): c=mix(c,hexc('35221f'),stroke(x,Zf,[(9*sg,60),(9*sg,33)],.45)*f)
-    c=mix(c,hexc('35221f'),ln(Y+15,.5)*(Zf>7)*(Zf<24)); c=mix(c,hexc('8d6b63'),np.exp(-((X-46)/5)**2-((Zf-18)/3.5)**2)*(Y<-17)*.7)
+    c=mix(c,hexc('35221f'),ln(Y+16.5,.5)*(Zf>7)*(Zf<24)); c=mix(c,hexc('8d6b63'),np.exp(-((X-46)/5)**2-((Zf-18)/3.5)**2)*(Y<-18)*.7)
+    bk=np.minimum(U,1-U)*2*math.pi*16; c=mix(c,hexc('35221f'),ln(bk,.4)*(Zf>20)*.6)   # 뒤 재봉선
+    c=mix(c,hexc('553934'),(Y>7)*(Zf<20)*.55); c=mix(c,hexc('35221f'),ln(Zf-20,.45)*(Y>7)*.8); c=mix(c,hexc('35221f'),ln(Y-7,.45)*(Zf<20)*(Zf>7)*.8)   # 뒤꿈치 덧댐
+    for z0,sl in ((30,.16),(25,-.14)): q=(Zf-z0-sl*(Y-3))/3.2; c=mix(c,hexc('4a302c'),sstep(-.15,.1,q)*sstep(1,0,q)*np.exp(-((Y-4)/9)**2)*.5)   # 발목 주름
     return mix(c,hexc('35221f'),sstep(8,7,Zf)*.8)
-BODY.grid([el(*b,12) for b in BT],(300,240),paint_boot,w_leg,closed=True,mirror=True,fin=True)
-BODY.grid([el(z,48.2,-.8,r,ry,12) for z,r,ry in ((5,14.2,20.9),(5,15.2,22),(0,15.2,22))],(120,24),dark('41302d'),w_leg,closed=True,cap1=True,mirror=True,fin=True)
+BODY.grid(BT,(300,240),paint_boot,w_leg,closed=True,mirror=True,fin=True)
+BODY.grid([foot(*a) for a in ((5,48.2,14.6,-25.6,19.4),(5,48.2,15.6,-26.8,20.4),(0,48.2,15.6,-26.8,20.4))],(120,24),dark('41302d'),w_leg,closed=True,cap1=True,mirror=True,fin=True)
 def cuffb(U,V,X,Y,Z): return mix(mix(flat(U,'6f504a'),hexc('86645d'),np.exp(-((V-.45)/.15)**2)*.5),hexc('2e1d1b'),1-sstep(.02,.1,np.minimum(V,1-V)))
 def band(L): return [el(z,*leg_sec(z,m),12) for z,m in L]
 BODY.grid(band(((69,-1),(76,1.6),(75.5,2.8),(67,2.2))),(160,30),cuffb,w_leg,closed=True,mirror=True,fin=True)
@@ -904,7 +959,6 @@ P=dens([[(1-t)**3*a+3*(1-t)**2*t*b+3*(1-t)*t*t*c+t**3*d for a,b,c,d in cols] for
 KL=KH+[17,18,19,20]; RL=[0,1,2,3,4,5,6,7,8]   # 갈래에서 남길 세로줄과 가로줄 (8번째 줄에서 땋은 머리로 이어짐)
 def surf_tree(real=False):   # real: 성긴 격자 그대로의 실제 표면
     # 아래:   # 캡 + 아래 갈래의 촘촘한 곡면 (성긴 격자의 꺾임이 가닥에 옮겨지지 않게 함)
-    from mathutils.bvhtree import BVHTree
     P0=[[np.array(q,float)+(1-i/(len(P)-1))**3*(CP0[-1][c]-np.array(cp_[-1][c]) if c<=16 else 0) for c,q in enumerate(w)] for i,w in enumerate(P)]   # 안으로 넣은 앞 모서리를 되돌린 곡면
     V=[]; F=[]
     for G_,K_,R_ in ((cp_,KC,[0]+RC),(P,KL,RL+[9])) if real else ((CP0,range(33),range(len(CP0))),(P0,range(len(P[0])),range(len(P)))):
