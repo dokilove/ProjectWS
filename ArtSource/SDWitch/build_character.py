@@ -929,6 +929,7 @@ for sg in (1,-1):   # 캡 앞 가장자리를 두피 쪽으로 접은 안쪽 면
 # 앞 가닥이 뒤 가닥을 덮음(1 > 2 > 3). 보이는 뒤쪽 가장자리는 띄워 또렷한 단을 만들고, 앞쪽 가장자리는 이웃 가닥 밑으로 넣어 틈이 없게 함
 LIFT={(7,5):((1.9,3.6,3.9,2.4,.3),1.7),(5,3):((2.8,4.4,4.6,2.8,.3),1.3),(2,3):((None,None,None,5.2,3.6),3.)}
 EDGE1=np.array([(312.5,44),(320,52),(332,58.6),(346,64),(361,69),(377,74),(391,78.5),(405,82.5),(417,84.6),(432,80.5),(446,73),(458,65),(471,51.5),(488,26)],float).T   # 1번 가닥 바깥선: 높이, 정면 x
+FLARE={(5,3):8.5,(7,5):9.5}   # 2·3번 끝을 바깥으로 펴는 정도. 둥근 윤곽에 포인트를 줌
 def spike(left,right,tip,n=9,h=5.,lift=2.5,m=False,size=(54,150),seed=0.,ln0=.12,eb=-.35,tuck=0.,root=None):
     if root:   # 뿌리를 머리의 빈 칸 앞에 맞춤
         ca,cb=[col_ang(c) for c in root]; zr=cp_[1][root[0]%32][2]-.5; left,right=list(left),list(right)
@@ -955,6 +956,10 @@ def spike(left,right,tip,n=9,h=5.,lift=2.5,m=False,size=(54,150),seed=0.,ln0=.12
                 if d_ is not None: row[k_]=row[k_]+d_; sh[k_]=d_
             if root!=(2,3) and i:   # 2·3번: 정면에서 머리 윤곽 곡선 밖으로 튀어나오지 않게 함
                 for k_ in range(5): row[k_][0]=min(row[k_][0],side_x(row[k_][2])+float(np.interp(row[k_][2],[396,440],[.3,2.])))
+                e_=FLARE[root]*max(0.,(i/(n-1)-.4)/.6)**1.9; d_=np.array([row[2][0],(row[2][1]-YC)*.6,0]); d_=d_/np.linalg.norm(d_); pa,pb=row[0].copy(),row[4].copy()
+                for k_,(u_,g_) in enumerate(((0,0),(.22,2.2),(.5,3.2),(.78,2.2),(1,0))):   # 펴진 구간은 가운데를 도톰하게 해 뒷면이 비치지 않게 함
+                    low=g_*float(sstep(.35,.6,i/(n-1)))*min(1.,(1-i/(n-1))/.12)-float((row[k_]-pa-(pb-pa)*u_)@d_) if 0<k_<4 and i/(n-1)>.35 else 0.
+                    row[k_]=row[k_]+d_*(e_+max(0.,low)*float(sstep(.35,.55,i/(n-1))))
             if i: row[5]=row[0].copy()
     if root==(2,3):   # 1번: 정면에서 본 바깥선을 안으로 꺾이지 않는 곡선 하나로 맞춤
         for row in P[1:-1]:
@@ -967,7 +972,7 @@ def spike(left,right,tip,n=9,h=5.,lift=2.5,m=False,size=(54,150),seed=0.,ln0=.12
             if root!=(2,3): row[:5]=row[:5][::-1]
             elif 0<i<n-1: row[0]=row[0]-np.array([row[0][0],row[0][1]-YC,0])/math.hypot(row[0][0],row[0][1]-YC)*1.8*float(sstep(396,408,row[0][2])*sstep(440,426,row[0][2]))   # 앞머리 밑으로 넣어 외곽선이 비치지 않게 함
             h_=on_surf(row[4],-2.5) if i<n-1 else None; fr=i<n-1 and on_surf(row[0],0,REAL) is not None; b_=row[0]-np.array([row[0][0],row[0][1]-YC,0])/math.hypot(row[0][0],row[0][1]-YC)*2.5*float(sstep(396,408,row[0][2])) if root==(2,3) else row[0]
-            f_=0. if h_ is None or not fr else float(sstep(386,404,row[4][2])) if root==(2,3) else 1.
+            f_=0. if h_ is None or not fr else float(sstep(386,404,row[4][2])) if root==(2,3) else float(sstep(.62,.42,i/(n-1)))   # 펴진 끝부분은 뒷면을 막음
             row[5]=b_.copy() if f_==0 else b_*(1-f_)+h_*f_
     ln_u=sum(np.linalg.norm(P[i+1][2]-P[i][2]) for i in range(n-1)); wd_=max(np.linalg.norm(q[4]-q[0]) for q in P); nq=max(2,round(wd_/13)); sd_=abs(float(tip[0]))*.37+float(tip[-1])*.11
     def pt(U,V,X,Y,Z):
