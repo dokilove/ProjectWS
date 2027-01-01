@@ -679,6 +679,8 @@ GameObject:
   - component: {fileID: -2081736369807973968}
   - component: {fileID: 2228374163829482903}
   - component: {fileID: -3824390143511552839}
+  - component: {fileID: 5901931486064014905}
+  - component: {fileID: 1586801451392983599}
   m_Layer: 8
   m_Name: Player_SDWitch
   m_TagString: Player
@@ -1019,6 +1021,43 @@ MonoBehaviour:
   bulletTimeDuration: 2
   bulletTimeScale: 0.2
   justDodgeAttackBuffMultiplier: 2
+--- !u!114 &5901931486064014905
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7233607023411274857}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 46947de120cf4a4592030906528bd9f8, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::BraidSway
+  amount: 1
+  frequency: 2
+  damping: 0.3
+  inertia: 0.3
+  windDrag: 0.6
+  maxAngles: {x: 8, y: 16, z: 24}
+--- !u!114 &1586801451392983599
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7233607023411274857}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 23b36db5bcc648c78573f85fed3926f8, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CoatSway
+  amount: 1
+  frequency: 1.7
+  damping: 0.35
+  inertia: 0.4
+  windDrag: 1.5
+  flutterAngle: 8
+  maxAngles: {x: 20, y: 32}
 --- !u!1 &7392096247342573764
 GameObject:
   m_ObjectHideFlags: 0
