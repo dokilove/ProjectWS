@@ -69,6 +69,8 @@ public class EnemyMuzzleTelegraph : EnemyAttackTelegraph
         Camera cam = Camera.main;
         if (cam == null) return;
         transform.rotation = cam.transform.rotation;
-        transform.position -= cam.transform.forward * CameraOffset;
+        // 원근 카메라에서는 카메라를 향해 띄워야 화면에서 총구와 어긋나지 않음
+        Vector3 toCamera = cam.orthographic ? -cam.transform.forward : (cam.transform.position - transform.position).normalized;
+        transform.position += toCamera * CameraOffset;
     }
 }

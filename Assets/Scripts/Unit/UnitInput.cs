@@ -347,6 +347,23 @@ public class UnitInput : MonoBehaviour
     public Vector2 MoveInput => moveInput;
 
     /// <summary>
+    /// 원거리 조준 중일 때 화면 중앙에서 조준 방향까지의 비율 (-1~1, 화면 가로·세로 기준). 조준 중이 아니면 0
+    /// </summary>
+    public Vector2 CameraAimInput
+    {
+        get
+        {
+            if (!IsRangedModeInputActive) return Vector2.zero;
+            if (lastUsedInputDevice == InputDeviceType.Gamepad) return Vector2.ClampMagnitude(lookInput, 1f);
+
+            Camera cam = Camera.main;
+            if (cam == null) return Vector2.zero;
+            Vector3 viewport = cam.ScreenToViewportPoint(mousePositionInput);
+            return Vector2.ClampMagnitude(new Vector2(viewport.x * 2f - 1f, viewport.y * 2f - 1f), 1f);
+        }
+    }
+
+    /// <summary>
     /// Checks if the input for Ranged Mode (SwitchAttackMode or Look stick) is currently active.
     /// </summary>
     public bool IsRangedModeInputActive

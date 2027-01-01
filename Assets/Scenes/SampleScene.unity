@@ -10745,6 +10745,7 @@ GameObject:
   - component: {fileID: 1958903313}
   - component: {fileID: 1958903312}
   - component: {fileID: 1958903314}
+  - component: {fileID: 1958903315}
   m_Layer: 0
   m_Name: Cam_Player
   m_TagString: Untagged
@@ -10873,6 +10874,21 @@ MonoBehaviour:
       Wait: 1
       Time: 2
     Restrictions: 0
+--- !u!114 &1958903315
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1958903311}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3cb3afa13d464e72a445a22d7a33d0a2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::AimCameraOffset
+  maxOffset: 3.5
+  deadZone: 0.2
+  smoothTime: 0.2
 --- !u!1001 &1966702226
 PrefabInstance:
   m_ObjectHideFlags: 0

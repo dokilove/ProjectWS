@@ -301,7 +301,16 @@ public class PlayerPawnManager : MonoBehaviour
             playerInVehicleActions.Interact.performed -= OnInteract; // Unsubscribe Interact (TAP)
             playerInVehicleActions.Disable(); // Disable Vehicle actions
             // 차량에서 내릴 때 플레이어 카메라 위치를 차량 카메라 위치로 옮김
-            playerCam.ForceCameraPosition(vehicleCam.transform.position, vehicleCam.transform.rotation);
+            // (도보와 차량 카메라의 각도가 다르므로 회전은 유지하고, 위치에 맞춰 바뀌는 축 값은 되돌림)
+            CinemachineOrbitalFollow orbit = playerCam.GetComponent<CinemachineOrbitalFollow>();
+            float horizontal = orbit != null ? orbit.HorizontalAxis.Value : 0f;
+            float vertical = orbit != null ? orbit.VerticalAxis.Value : 0f;
+            playerCam.ForceCameraPosition(vehicleCam.transform.position, playerCam.transform.rotation);
+            if (orbit != null)
+            {
+                orbit.HorizontalAxis.Value = horizontal;
+                orbit.VerticalAxis.Value = vertical;
+            }
         }
 
         currentUnit = unitToPossess;
