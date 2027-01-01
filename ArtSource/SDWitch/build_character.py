@@ -4,7 +4,7 @@
 import bpy, bmesh, sys, os, math
 import numpy as np
 from mathutils import Vector, Matrix
-BASE, OUT = sys.argv[sys.argv.index('--')+1:][:2]
+ARGS=sys.argv[sys.argv.index('--')+1:]; BASE, OUT = ARGS[:2]
 S = 0.003
 # SD 비율: 관절 높이를 SD 유니티짱(Marie) 실측에 맞춤. 전체 501, 턱 314, 어깨 292, 골반 170, 무릎 98
 ZA=[-50,0,34,122,205,374,401,801]; ZB=[-50,0,27,98,170,292,314,666]
@@ -150,7 +150,7 @@ class Part:
         P=[[np.array(c)+np.array(a)*math.sin(t)-np.array(b)*math.cos(t) for t in np.linspace(0,2*math.pi,n+1)] for c,a,b in zip(C,ax,ay)]
         s.grid(P,size,painter,wf,closed=True,**k)
 
-BODY=Part('Body',Atlas('Body',1024,2)); FACE=Part('Face',Atlas('Face',1024)); HAIR=Part('Hair',Atlas('Hair',1024))
+BODY=Part('Body',Atlas('Body',1024,2)); FACE=Part('Face',Atlas('Face',1024)); HAIR=Part('Hair',Atlas('Hair',1024,2))
 
 # ---------------------------------------------------------------- 관절 위치
 J={'Pelvis':(0,0,215),'Spine':(0,0,245),'Spine1':(0,0,285),'Spine2':(0,0,325),'Neck':(0,2,394),'Head':(0,0,408),
@@ -780,12 +780,29 @@ def w_braid(p):
 LZ0,LZ1,LK,LD=366,313,20,12   # 두 갈래 뒷머리의 볼륨
 def ae_(z): return rad(float(np.interp(z,[309,325,345,370,400,430,445,456],[122,112,90,74,64,54,34,0])))
 HC,HH,HD_='76534d','936b61','452c2a'
-def hcol(U,V,X,Y,Z):
-    Zf=fz(Z); a=np.arctan2(X,-(Y-YC)); c=flat(U,HC); hb=424+4*np.abs(((a*2.6)%1)-.5)*2+2*np.sin(a*11)
-    c=mix(c,hexc(HH),sstep(hb-9,hb-4,Zf)*(1-sstep(hb+5,hb+9,Zf))*.75); return mix(c,hexc('563a37'),sstep(352,312,Zf)*.55)
+def hcol(U,V,X,Y,Z): return mix(flat(U,HC),hexc('563a37'),sstep(352,312,fz(Z))*.35)
+def rnd(i,k): x=np.sin(i*12.9898+k*78.233)*43758.5453; return x-np.floor(x)
+def vn(x,k): i=np.floor(x); f=x-i; f=f*f*(3-2*f); return rnd(i,k)*(1-f)+rnd(i+1,k)*f   # 부드럽게 이어지는 난수
+HL,HS_,HB=hexc('8a635a'),hexc('573934'),hexc('a67f73')   # 밝은 면, 그늘, 윤기
+def hflow(c,q,t,hs,seed=0.,env=1.,hi=.85,long=True,tip=0.):
+    """머리 결. SD 유니티짱처럼 선이 아니라 부드러운 명암으로 흐름을 나타냄.
+    q: 가닥을 가로지르는 위치(1 = 한 묶음), t: 뿌리에서 끝으로 가는 거리, hs: 윤기 중심까지의 높이(+ = 뿌리 쪽), tip: 끝 쪽을 밝히는 정도(0~1)"""
+    q=q+.10*np.sin(t*.03+seed*5)
+    if long:   # 길이 방향 명암: 정수리 어둡게 -> 윤기 쪽으로 밝게 -> 윤기 바로 밑 그늘 -> 끝으로 가며 다시 밝게
+        c=mix(c,HS_,sstep(12,62,hs)*.42); c=mix(c,HL,sstep(40,6,hs)*sstep(-4,2,hs)*.55)
+        c=mix(c,HS_,sstep(3,-12,hs)*sstep(-55,-12,hs)*.36); c=mix(c,HL,tip*.75)
+    c=mix(c,HL,sstep(.45,.9,vn(q*1.1,seed+1))*.30*env); c=mix(c,HS_,sstep(.55,.95,vn(q*1.1+.5,seed+2))*.28*env)   # 묶음마다 넓고 부드러운 밝기 차이
+    i=np.floor(q); on=rnd(i,seed+5)>.58; f=np.abs(q-i-(.3+.4*rnd(i,seed+6))); u=np.clip((t/110+rnd(i,seed+7))%1/.75,0,1); c=mix(c,HB,np.exp(-(f/(.012+.045*np.sin(np.pi*u)))**2)*np.sin(np.pi*u)*on*.55*env)   # 드문드문 가늘고 긴 밝은 선
+    o=(vn(q*7,seed+8)-.5)*7+(vn(q*1.3,seed+9)-.5)*10; h=hs-o; k=.25+.75*sstep(.2,.75,vn(q*1.4,seed+10))   # 윤기: 뿌리 쪽은 번지고 끝 쪽은 또렷함. 가장자리는 붓으로 쓸어내린 결
+    return mix(c,HB,np.where(h>0,np.exp(-(h/9)**2),sstep(-7,0,h))*k*hi)
+QN=1.25   # 캡 한 열에 들어가는 결 묶음 수
+def cap_q(X,Y): return QN*NC/2*(np.abs(np.arctan2(X,Y-YC))/math.pi)**(1/1.12)   # 정수리에서도 아래 캡의 열과 같은 결 번호
+def crown_paint(U,V,X,Y,Z):   # 정수리: 가운데에서 사방으로 퍼지는 결
+    d=np.hypot(X,Y-YC); q=cap_q(X,Y); c=hflow(flat(U,HC),q,d,99.,env=sstep(5,16,d))
+    return mix(c,hexc(HD_),np.exp(-(X/1.3)**2)*sstep(12,30,Y)*.8)
 def cap_paint(U,V,X,Y,Z):
-    c=hcol(U,V,X,Y,Z); a=np.abs(np.arctan2(X,-(Y-YC)))
-    j=U*NC-NC/2; e=np.abs(j-2*np.round(j/2)); c=mix(c,hexc(HD_),np.exp(-(e/.13)**2)*sstep(490,455,fz(Z))*np.where(np.abs(j)<1,.95,.5)*(.55+.45*sstep(400,330,fz(Z))))
+    Zf=fz(Z); j=U*NC-NC/2; c=hflow(hcol(U,V,X,Y,Z),np.abs(j)*QN,37+493-Zf,Zf-424,tip=sstep(395,350,Zf))
+    e=np.abs(j-2*np.round(j/2)); c=mix(c,hexc(HD_),np.exp(-(e/.13)**2)*sstep(490,455,Zf)*np.where(np.abs(j)<1,.95,.30)*(.55+.45*sstep(400,330,Zf)))
     return c
 cp_=[]; NC=16
 for z,W,D,B in [h for h in HU if h[0] in (493,474,450,420,405)]:
@@ -794,7 +811,18 @@ for z,W,D,B in [h for h in HU if h[0] in (493,474,450,420,405)]:
         d=(math.pi-ae)*np.sign(s)*abs(s)**1.12; a=math.pi+d; jj=len(row)-NC//2; g=math.exp(-(d/.2)**2); k=1-(.025+.03*q)*g*q0-(.022*q0 if jj%2==0 else 0)
         dz=q**5*((9 if jj%2==0 else -5)+(5 if jj==0 else 0)+(-3 if abs(jj) in (3,4) else 0)); p=ring(W*k,D*k,B*k,a,z+dz); p[1]+=YC; row.append(p)
     cp_.append(row)
-CROW=cp_[-1]; cp_=dens(cp_,((0,NC//2,NC),(NC//2,NC,NC)),17)
+# 정면 옆 윤곽: 높이별 목표 반폭. 머리 본체는 3 안쪽까지 채우고 옆머리 가닥은 이 선을 넘지 않게 해서, 가닥 끝마다 움푹 들어가지 않는 한 곡선이 됨
+SIDE=[(466,68.),(454,75.8),(442,82.3),(430,87.3),(418,91.),(406,93.8),(394,95.8),(382,97.),(370,97.6),(358,97.8),(346,97.4),(334,96.7)][::-1]
+def side_x(z): return float(pchip(np.array([q[0] for q in SIDE],float),np.array([q[1] for q in SIDE]),np.array(float(np.clip(z,334,466)))))
+def fill_side(P):   # P: 행(위->아래) x 열. 높이마다 가장 넓은 곳이 목표 선에 닿도록 x 만 늘림
+    def wide(z): return max([abs(a[0]+(b[0]-a[0])*(z-a[2])/(b[2]-a[2])) for u,v in zip(P,P[1:]) for a,b in zip(u,v) if (a[2]-z)*(b[2]-z)<=0 and abs(a[2]-b[2])>1e-6],default=0.)
+    zs=np.arange(330,475,3.); w=[wide(z) for z in zs]; k=[1+((side_x(z)-3*float(sstep(360,385,z)))/a-1)*float(sstep(336,352,z)*sstep(470,452,z)) if a>40 else 1. for z,a in zip(zs,w)]
+    for i in range(1,len(k)):
+        if w[i]<=40: k[i]=k[i-1]
+    for i in range(len(k)-2,-1,-1):
+        if w[i]<=40: k[i]=k[i+1]
+    return [[np.array([p[0]*float(np.interp(p[2],zs,k)),p[1],p[2]]) for p in row] for row in P]
+cp_=fill_side(dens(cp_,((0,NC//2,NC),(NC//2,NC,NC)),17)); CROW=cp_[-1][::2]
 CR=cp_[0][:2*NC]; cc=np.mean(CR,axis=0); GN=8; G=[[None]*(GN+1) for _ in range(GN+1)]
 for c in range(GN+1): G[0][c]=CR[(c-4)%32]; G[GN][c]=CR[20-c]
 for q in range(GN+1): G[q][GN]=CR[4+q]; G[q][0]=CR[(28-q)%32]
@@ -802,7 +830,7 @@ for q in range(1,GN):
     for c in range(1,GN):
         u,v=c/GN,q/GN; p=G[0][c]*(1-v)+G[GN][c]*v+G[q][0]*(1-u)+G[q][GN]*u-(G[0][0]*(1-u)*(1-v)+G[0][GN]*u*(1-v)+G[GN][0]*(1-u)*v+G[GN][GN]*u*v)
         rr=np.hypot((p[0]-cc[0])/37,(p[1]-cc[1])/38.2); p=p.copy(); p[2]=493+8.5*max(0,1-rr**2.5); G[q][c]=p
-HAIR.grid(G,(60,40),lambda U,V,X,Y,Z:mix(flat(U,HC),hexc(HD_),np.exp(-(X/1.6)**2)*sstep(12,30,Y)*.8),w_head,flip=False,fin=True)
+HAIR.grid(G,(130,130),crown_paint,w_head,flip=False,fin=True)
 # 가닥 뿌리: 정수리 바로 아래 첫 줄의 앞쪽 면(0~7열과 25~32열)을 비우고, 그 칸마다 앞머리·옆머리 가닥을 바로 이음 -> 머리 전체가 한 덩어리
 # 가닥에 덮이는 머리 표면은 안으로 내려, 그 외곽선이 가닥 위로 비치지 않게 함 (양 끝 쪽 열과 7번째 줄부터는 원래 위치)
 def sunk(i,c):
@@ -822,7 +850,9 @@ def collar(root,ring,m):   # 정수리 가장자리와 가닥의 첫 줄을 이�
             if j==4 or i<n-1 and ua[i+1]+ua[i]<ub[j+1]+ub[j]: F.append([i,n+j,i+1]); i+=1
             else: F.append([i,n+j,n+j+1]); j+=1
         if sum(np.cross(V[f[1]]-V[f[0]],V[f[2]]-V[f[0]])@(V[f[0]]-np.array([0,YC,V[f[0]][2]-10])) for f in F[:n+3])<0: F=[f[::-1] for f in F]
-        rg=HAIR.at.alloc(12,12); HAIR.at.paint(rg,np.zeros((2,2,3)),dark(HC)); HAIR.add([np.array([v[0],v[1],float(unz(v[2]))]) for v in V],F,[[HAIR.at.uv(rg,.5,.5)]*3 for _ in F],w_head,flip=False)
+        tt=np.linspace(0,1,9); gp=[np.stack([np.interp(tt,t_,[v[k] for v in vs]) for k in range(3)],1) for t_,vs in ((ua,V[:n]),(ub,V[n:]))]
+        rg=HAIR.at.alloc(50,20); HAIR.at.paint(rg,np.array(gp),lambda U,V,X,Y,Z:hflow(flat(U,HC),cap_q(X,Y),np.hypot(X,Y-YC),99.,env=1-.55*sstep(.4,1,V)))   # 정수리의 결이 가닥으로 이어짐
+        uvs=[HAIR.at.uv(rg,u,0) for u in ua]+[HAIR.at.uv(rg,u,1) for u in ub]; HAIR.add([np.array([v[0],v[1],float(unz(v[2]))]) for v in V],F,[[uvs[k] for k in f] for f in F],w_head,flip=False)
 # 두피 밑바탕: 가닥 사이로 속이 비어 보이지 않게 함
 def outward(P,c):
     i,j=len(P)//2,len(P[0])//2; n=np.cross(P[i][j+1]-P[i][j],P[i+1][j]-P[i][j]); return n@(P[i][j]-c)>0
@@ -848,11 +878,21 @@ for c in range(HN+IN+1):
 cols.append(cols[0]); P=[]
 for t in (0,.2,.4,.6,.8,1): P.append([(1-t)**3*a+3*(1-t)**2*t*b+3*(1-t)*t*t*c+t**3*d for a,b,c,d in cols])
 nn_=np.cross(P[2][5]-P[2][4],P[3][4]-P[2][4]); fl=nn_@(P[2][4]-np.array([20,YC,370]))<0
-P=dens([[(1-t)**3*a+3*(1-t)**2*t*b+3*(1-t)*t*t*c+t**3*d for a,b,c,d in cols] for t in np.linspace(0,1,14)],((0,HN,2*HN),(HN,HN+IN+1,IN+1)),14)
+P=dens([[(1-t)**3*a+3*(1-t)**2*t*b+3*(1-t)*t*t*c+t**3*d for a,b,c,d in cols] for t in np.linspace(0,1,14)],((0,HN,2*HN),(HN,HN+IN+1,IN+1)),10); P=[P[0]]+fill_side(P)[1:]   # 첫 줄은 이미 맞춘 캡의 마지막 줄
+def surf_tree():   # 캡 + 아래 갈래의 실제 표면
+    from mathutils.bvhtree import BVHTree
+    V=[]; F=[]
+    for G_ in (cp_,P):
+        o=len(V); R_,C_=len(G_),len(G_[0]); V+=[tuple(p) for row in G_ for p in row]; F+=[(o+i*C_+j,o+i*C_+j+1,o+(i+1)*C_+j+1,o+(i+1)*C_+j) for i in range(R_-1) for j in range(C_-1)]
+    return BVHTree.FromPolygons(V,F)
+SURF=surf_tree()
+def on_surf(p,off):   # 머리 축에서 p 를 지나는 방향으로, 실제 머리 표면에서 off 만큼 띄운 점. 표면이 없으면 None
+    d=Vector((p[0],p[1]-YC,0)); d.normalize(); h=SURF.ray_cast(Vector((0,YC,p[2]))+d*200,-d,190)[0]
+    return None if h is None else np.array(h+d*off)
 if fl: P=[r[::-1] for r in P]
 def lobe_paint(U,V,X,Y,Z):
     if fl: U=1-U
-    c=hcol(U,V,X,Y,Z); j=U*(2*HN+IN+1); j=np.where(j<2*HN,j/2-HN,j-2*HN); e=np.abs(j-2*np.round(j/2)); c=mix(c,hexc(HD_),np.exp(-(e/.13)**2)*np.where(np.abs(j)<1,.95,.62)*(j<.6)*(.55+.45*sstep(398,350,fz(Z))))
+    j=U*(2*HN+IN+1); j=np.where(j<2*HN,j/2-HN,j-2*HN); c=hflow(hcol(U,V,X,Y,Z),np.abs(j)*QN,125+V*120,fz(Z)-424,tip=sstep(395,350,fz(Z))*sstep(1,.65,V)); e=np.abs(j-2*np.round(j/2)); c=mix(c,hexc(HD_),np.exp(-(e/.13)**2)*np.where(np.abs(j)<1,.95,.38)*(j<.6)*(.55+.45*sstep(398,350,fz(Z))))
     return mix(c,hexc('4a302c'),(j>.5)*.85)
 HAIR.grid(P,(330,230),lobe_paint,w_braid,closed=True,cap1=True,flip=False,mirror=True,fin=True)
 for sg in (1,-1):   # 캡 앞 가장자리를 두피 쪽으로 접은 안쪽 면
@@ -875,10 +915,18 @@ def spike(left,right,tip,n=9,h=5.,lift=2.5,m=False,size=(54,150),seed=0.,ln0=.12
                 pa,pr=[[f_(q[0],YC-q[1]) for q in (L[i],R[i])] for f_ in (math.atan2,math.hypot)]; a_=pa[0]*(1-u)+pa[1]*u; r_=pr[0]*(1-u)+pr[1]*u; q_=np.array([r_*math.sin(a_),YC-r_*math.cos(a_),q_[2]]); w_=np.array([q_[0]/90**2,(q_[1]-YC)/90**2,max(0,q_[2]-410)/95**2]); row.append(q_+w_/np.linalg.norm(w_)*(o_-sk-(3.5*float(sstep(.75,.3,s)) if root and root[0]==7 and u==0 and i>0 else 3.5*float(sstep(.6,.25,s)) if root==(2,3) and u==1 and i>0 else 0)))   # 맨 뒤 가닥과 얼굴 옆 가닥의 뒤쪽 가장자리는 머리 표면에 묻어 틈을 없앰
         if root and i==0: row[0],row[4]=anchor(root[0]),anchor(root[1])
         row.append(row[0].copy()); P.append(row)
+    if root in ((5,3),(7,5)):   # 옆머리 2·3번: 실제 머리 표면 위에 얇게 얹고 끝으로 갈수록 두께를 줄여, 옆 윤곽이 끊기지 않게 함
+        for i,row in enumerate(P):
+            t_=float(sstep(0,3,i)); w_=float(sstep(1,.55,i/(n-1)))
+            for k_,o_ in enumerate((-2.5,2.1,3.,2.1,-2.5)):
+                q_=on_surf(row[k_],1.+(o_-1.)*w_) if i else None
+                if q_ is not None: row[k_]=row[k_]*(1-t_)+q_*t_
+            if i: row[5]=row[0].copy()
     if root: collar(root,P[0][:5],m)
+    ln_u=sum(np.linalg.norm(P[i+1][2]-P[i][2]) for i in range(n-1)); wd_=max(np.linalg.norm(q[4]-q[0]) for q in P); nq=max(2,round(wd_/13)); sd_=abs(float(tip[0]))*.37+float(tip[-1])*.11
     def pt(U,V,X,Y,Z):
-        c=hcol(U,V,X,Y,Z); u=U*5; u=np.where(u<4,u/2,u-2); e=np.minimum(u,np.abs(u-2)); c=mix(c,hexc('3f2826'),(1-sstep(.03,.22,e))*sstep(ln0,ln0+.25,V)*.85)
-        c=mix(c,hexc('5b3d39'),np.exp(-((u-1.25-seed-.5*(V-.5))/.09)**2)*.5*sstep(.3,.55,V)); return mix(c,hexc('4d3331'),(u>2)*.85)
+        u=U*5; u=np.where(u<4,u/2,u-2); c=hflow(hcol(U,V,X,Y,Z),u/2*nq,V*ln_u,fz(Z)-424,sd_,env=.45+.55*sstep(0,.07,V),tip=sstep(.55,.95,V)*.8); c=mix(c,HL,np.exp(-((u-.75)/.42)**2)*sstep(.15,.5,V)*.5); e=np.minimum(u,np.abs(u-2)); c=mix(c,hexc('3f2826'),(1-sstep(.0,.30,e))*sstep(ln0,ln0+.25,V)*.7)
+        return mix(c,hexc('4d3331'),(u>2)*.85)
     i=n//2; p=P[i]; rv=np.cross(p[3]-p[1],P[i+1][1]-p[1])@(p[1]-np.array([0,YC,p[1][2]-10]))<0; P=[z_[::-1] for z_ in P] if rv else P
     HAIR.grid(P,size,(lambda U,V,X,Y,Z:pt(1-U,V,X,Y,Z)) if rv else pt,w_head,closed=True,flip=False,mirror=m,fin=True,skip=(lambda l,i,j:i<n*.3 and j==(0 if rv else 4)) if root else None)   # 머리에 붙는 뿌리 쪽 뒷면은 만들지 않음
 # 앞머리: 사용자가 그린 선 기준. 양옆으로 쓸리는 가닥 둘 + 가운데 큰 덩어리 둘
@@ -901,10 +949,10 @@ def hy(y,z,o):   # 머리 곡면 위에서 앞뒤 위치가 y 인 점
     for _ in range(26):
         m=(lo+hi)/2; lo,hi=(m,hi) if hull(rad(m),z,o)[1]<y else (lo,m)
     return tuple(hull(rad(lo),z,o))
-SN=[hy(-6,489,-1),hy(0,470,.5),hy(9,446,3),hy(18,424,4)]
-SU=[hy(8,489,-1),hy(14,470,1.5),hy(23,448,6),hy(35,431,9)]; SL=[h3(26,490,1),h3(41,470,3),hy(-17,438,0),hy(-3,402,-3),hy(7,381,3),hy(28,372,6)]
-lk(SN+[hy(27,398,5),hy(37,382,6.5)],SL,hy(55,369,9),14,5.,0,True,root=(5,3))
-lk(SU,SN,hy(50,417,11),13,5.,0,True,root=(7,5))
+SN=[hy(-6,489,-1),hy(0,470,.5),hy(9,446,3),hy(18,424,3.5)]
+SU=[hy(8,489,-1),hy(14,470,1.5),hy(23,448,3),hy(35,431,2.5)]; SL=[h3(26,490,1),h3(41,470,3),hy(-17,438,0),hy(-3,402,-3),hy(7,381,2),hy(28,372,2)]
+lk(SN+[hy(27,398,3),hy(37,382,2.5)],SL,hy(55,369,1.5),10,5.,0,True,root=(5,3))
+lk(SU,SN,hy(50,417,1.5),10,5.,0,True,root=(7,5))
 # 옆머리 1번: 사용자가 측면·정면·비스듬한 앞모습 세 방향에 그린 주황 모양 기준 (뒤쪽 선)
 _z=lambda z,t:float(np.interp(z,[q[0] for q in t],[q[1] for q in t]))
 S1X=[(313.5,44.2),(322,55.2),(336,65.9),(357,72.9),(379,75.6),(403,76.2),(424.5,74.4),(444,68.9),(462,59.8)]      # 정면에서 x
@@ -930,8 +978,7 @@ at=lambda s:np.array([np.interp(s,L,[p[k] for p in path]) for k in range(3)])+(p
 # 참고 영상(2 types of "Fake" braid, Type 1) 방식: 납작한 통을 좌우 두 줄로 나누고,
 # 비스듬한 가닥 면을 반 칸씩 엇갈려 겹침. 위쪽은 앞 가닥 밑으로 들어가고 아래쪽 모서리는 안으로 접힘
 def braid_paint(U,V,X,Y,Z):
-    c=mix(flat(U,HC),hexc('966e64'),np.exp(-((U-.30)/.13)**2-((V-.60)/.20)**2)*.85+np.exp(-((U-.74)/.12)**2-((V-.60)/.2)**2)*.5)
-    for v,w in ((.50,.5),(.74,.6)): c=mix(c,hexc('563935'),np.exp(-((V-v-.05*np.sin(U*6))/.018)**2)*w*sstep(.02,.12,U)*(1-sstep(.30,.48,U)))
+    c=hflow(flat(U,HC),V*3+.3*np.sin(U*6),U*75,(U-.27)*45,5.3,hi=.55,long=False)   # 가닥은 바깥에서 가운데로(U 방향) 흐름
     return mix(c,hexc('452c2a'),np.clip((1-sstep(.14,.34,V))*.8+sstep(.86,.97,V)*.8+(1-sstep(0,.09,U))*.7+sstep(.92,1,U)*.7,0,.9))
 SEC=[(-.10,.34,.50),(.50,.78,.08),(1.14,.10,-.28),(.54,-.70,.04),(-.10,-.32,.50)]   # 가닥 단면: 옆, 앞, 축 방향 밀림
 WID=[(-.06,.36),(.20,.88),(.52,1.14),(.84,.94),(1.10,.34)]   # 가닥 폭 방향: 축 위치, 굵기
@@ -951,7 +998,7 @@ while k<7:   # 원화처럼 한 줄에 3~4단만
         pt=lambda U,V,X,Y,Z,f=pt,e=(.45,.85) if k==1 else (.30,.55):mix(hcol(U,V,X,Y,Z),f(U,V,X,Y,Z),sstep(e[0],e[1],V))
     HAIR.grid(P,(110,100),pt,w_braid,flip=False,mirror=True,fin=True); s_+=pit*.5; k+=1
 # 땋은 머리 끝술 + 리본
-def tail_paint(U,V,X,Y,Z): c=mix(flat(U,'76534d'),hexc('8f685f'),np.exp(-((V-.4)/.12)**2)*.7); c=mix(c,hexc('4a302d'),(1-sstep(0,.18,V))*.8+sstep(.7,1,V)*.4); return mix(c,hexc('4a302d'),(np.abs((U*4)%1-.5)<.05)*.6)
+def tail_paint(U,V,X,Y,Z): c=hflow(flat(U,HC),U*6,V*60,(.4-V)*45,2.7,hi=.6,long=False); return mix(c,hexc('4a302d'),(1-sstep(0,.18,V))*.8+sstep(.7,1,V)*.4)
 for ox,oy,ln_,r,cv,cy in ((0,0,47,11.5,-3,-2),(5.5,2,40,8.5,9,2),(-5.5,1,38,8.5,-9,0),(1.5,-5,34,7.5,4,-5)):
     b=np.array([73+ox*.35,-52+oy*.35,250]); C=[]
     for q in (0,.28,.62,.86,1): C.append(b+np.array([ox*math.sin(q*2.2)+cv*q**3,oy*math.sin(q*2.2)+cy*q**2,-ln_*q]))
@@ -1005,7 +1052,10 @@ for pt in (BODY,FACE,HAIR):
         if len(h)<len(g) or h in seen: continue
         seen.add(h); nf.append(g); nu.append(u)
     pt.v,pt.w,pt.f,pt.uv=nv,nw,nf,nu
-    N_=pt.at.n*pt.at.K; im=bpy.data.images.new('SDWitch_'+pt.name,N_,N_); px=np.ones((N_,N_,4),dtype=np.float32); px[...,:3]=pt.at.img[::-1]; im.pixels.foreach_set(px.ravel())
+    N_=pt.at.n*pt.at.K; im=bpy.data.images.new('SDWitch_'+pt.name,N_,N_); px=np.ones((N_,N_,4),dtype=np.float32); px[...,:3]=pt.at.img[::-1]
+    if int(pt.at.sky.max())<=pt.at.n//2:   # 아래 절반이 비어 있으면 잘라서 텍스처 메모리를 반으로 줄임
+        px=px[N_//2:]; im.scale(N_,N_//2); pt.uv=[[(a,2*b-1) for a,b in u] for u in pt.uv]
+    im.pixels.foreach_set(px.ravel())
     im.filepath_raw=os.path.join(OUT,f'SDWitch_{pt.name}.png'); im.file_format='PNG'; im.save()
     me=bpy.data.meshes.new('SDWitch_'+pt.name); me.from_pydata([tuple(arm.matrix_world.inverted()@Vector(p*S)) for p in pt.v],[],pt.f); ul=me.uv_layers.new(name='UVMap')
     assert len(me.polygons)==len(pt.f)
@@ -1025,8 +1075,9 @@ for pt in (BODY,FACE,HAIR):
     o.parent=arm; md=o.modifiers.new('Armature','ARMATURE'); md.object=arm
     t=sum(len(f)-2 for f in pt.f); tot+=t; print('TRIS',pt.name,t,'verts',len(pt.v),'atlas used',pt.at.y+pt.at.h,'/',pt.at.n)
 print('TRIS total',tot)
-if len(sys.argv[sys.argv.index('--')+1:])>2:   # 3번째 인자: Unity 쪽 FBX/텍스처 폴더
-    import shutil; U3=sys.argv[-1]; os.makedirs(U3,exist_ok=True)
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); sys.dont_write_bytecode=True; import cull; cull.run([bpy.data.objects['SDWitch_'+n] for n in ('Face','Hair')])   # 머리 속에 묻혀 보이지 않는 면 제거
+if len(ARGS)>2:   # 3번째 인자: Unity 쪽 FBX/텍스처 폴더
+    import shutil; U3=ARGS[2]; os.makedirs(U3,exist_ok=True)
     for n in ('Body','Face','Hair'): shutil.copy(os.path.join(OUT,f'SDWitch_{n}.png'),U3)
     bpy.ops.export_scene.fbx(filepath=os.path.join(U3,'SDWitch.fbx'),object_types={'ARMATURE','MESH'},add_leaf_bones=False,bake_anim=False,mesh_smooth_type='FACE',use_mesh_modifiers=False,path_mode='STRIP')
 bpy.ops.file.pack_all(); bpy.context.preferences.filepaths.save_version=0
