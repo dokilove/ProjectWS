@@ -23,12 +23,17 @@ public class UnitInput : MonoBehaviour
     public bool IsUsingGamepad => lastUsedInputDevice == InputDeviceType.Gamepad;
 
     private int groundLayerMask;
-    private Vector3? rangedAimPoint; // 이번 프레임 마우스 조준 지점 (발사 높이 평면 위)
+    private int enemyLayerMask;
+    private Vector3? rangedAimPoint; // 이번 프레임 마우스 조준 지점 (커서가 가리키는 적의 몸 또는 지면 바로 위)
+
+    // 빈 바닥을 겨눌 때 조준 지점의 지면 위 높이 (키 작은 적의 몸통 높이)
+    private const float AimHeightAboveGround = 0.3f;
 
     private void Awake()
     {
         lookInput = Vector2.zero; // Ensure lookInput is zero at start
         groundLayerMask = LayerMask.GetMask("Ground"); // 매 프레임 문자열 조회 대신 캐시
+        enemyLayerMask = LayerMask.GetMask("Enemy");
     }
 
     private void OnDestroy()
@@ -296,25 +301,31 @@ public class UnitInput : MonoBehaviour
             {
                 Ray ray = Camera.main.ScreenPointToRay(mousePositionInput);
 
-                // 커서를 지면(y=0)이 아니라 "발사 높이" 평면에 투영
-                // → 비스듬한 카메라에서도 발사체가 화면상 정확히 커서 아래를 지나감
-                //   (지면에 투영하면 발사체가 지면 위 ~1.3m를 날아가므로 화면에서 커서와 어긋나 보였음)
+                // 커서가 실제로 가리키는 위치(적의 몸, 없으면 적 몸통 높이의 바닥)를 조준 지점으로 사용
+                // 발사 높이(~1.3m) 평면에 투영하면 화면에서는 적과 겹쳐 보여도 실제로는 1m 넘게 옆을 지나감
+                // 발사체는 총구에서 이 지점까지 내려가며 날아가므로 화면에서도 커서와 어긋나지 않음
                 Transform firePoint = _unit.UnitWeaponSystem.FirePoint;
                 float fireHeight = firePoint != null ? firePoint.position.y : transform.position.y;
-                Plane firePlane = new Plane(Vector3.up, new Vector3(0f, fireHeight, 0f));
-
                 bool hasPoint = false;
                 Vector3 point = Vector3.zero;
-                if (firePlane.Raycast(ray, out float enter))
+                if (Physics.Raycast(ray, out RaycastHit enemyHit, Mathf.Infinity, enemyLayerMask, QueryTriggerInteraction.Ignore))
                 {
-                    point = ray.GetPoint(enter);
+                    point = enemyHit.point;
+                    point.y = Mathf.Min(point.y, fireHeight); // 키 큰 대상은 수평으로 사격
                     hasPoint = true;
                 }
-                else if (Physics.Raycast(ray, out RaycastHit hit, Mathf.Infinity, groundLayerMask))
+                else
                 {
-                    point = hit.point;
-                    point.y = fireHeight;
-                    hasPoint = true;
+                    // 지면을 벗어난 곳을 가리키면 발사 높이 평면으로 대체
+                    float aimHeight = Physics.Raycast(ray, out RaycastHit groundHit, Mathf.Infinity, groundLayerMask)
+                        ? Mathf.Min(groundHit.point.y + AimHeightAboveGround, fireHeight)
+                        : fireHeight;
+                    Plane aimPlane = new Plane(Vector3.up, new Vector3(0f, aimHeight, 0f));
+                    if (aimPlane.Raycast(ray, out float enter))
+                    {
+                        point = ray.GetPoint(enter);
+                        hasPoint = true;
+                    }
                 }
 
                 if (hasPoint)

@@ -186,7 +186,15 @@ public class UnitVisuals : MonoBehaviour
                 if (weaponSystem != null && weaponSystem.WeaponData != null)
                 {
                     // 발사와 같은 방향(GetFireDirection)으로 조준선을 그려 조준선 = 실제 탄도
-                    UpdateAimLine(weaponSystem.FirePoint.position, weaponSystem.GetFireDirection(), weaponSystem.WeaponData.lockOnRadius);
+                    Vector3 muzzle = weaponSystem.FirePoint.position;
+                    if (weaponSystem.TryGetDescent(out float descentHeight, out float descentDistance))
+                    {
+                        UpdateAimLine(muzzle, weaponSystem.GetFireDirection(), weaponSystem.WeaponData.lockOnRadius, descentHeight, descentDistance);
+                    }
+                    else
+                    {
+                        UpdateAimLine(muzzle, weaponSystem.GetFireDirection(), weaponSystem.WeaponData.lockOnRadius);
+                    }
                 }
             }
             else // Melee Mode
@@ -209,9 +217,29 @@ public class UnitVisuals : MonoBehaviour
             targetLineRenderer.enabled = true;
             targetLineRenderer.startColor = aimLineColor;
             targetLineRenderer.endColor = aimLineColor;
+            targetLineRenderer.positionCount = 2;
             targetLineRenderer.SetPosition(0, startPoint);
             targetLineRenderer.SetPosition(1, startPoint + direction * length);
         }
+    }
+
+    /// <summary>
+    /// 조준 지점 높이까지 내려간 뒤 수평으로 이어지는 조준선 (Projectile.SetDescent와 같은 경로)
+    /// </summary>
+    private void UpdateAimLine(Vector3 startPoint, Vector3 direction, float length, float descentHeight, float descentDistance)
+    {
+        UpdateAimLine(startPoint, direction, length);
+        if (targetLineRenderer == null) return;
+
+        float bend = Mathf.Min(descentDistance, length);
+        Vector3 bendPoint = startPoint + direction * bend;
+        bendPoint.y = Mathf.Lerp(startPoint.y, descentHeight, bend / descentDistance);
+        Vector3 endPoint = startPoint + direction * length;
+        endPoint.y = bendPoint.y;
+
+        targetLineRenderer.positionCount = 3;
+        targetLineRenderer.SetPosition(1, bendPoint);
+        targetLineRenderer.SetPosition(2, endPoint);
     }
 
     public void SetAimLineActive(bool isActive)

@@ -14,6 +14,8 @@ public class Projectile : MonoBehaviour
     protected Vector3 horizontalVelocity; // 탄도학 역계산 수평 속도 벡터
     protected Vector3 currentVelocity;    // 곡사 시 실시간 속도 벡터
     protected float verticalVelocity;     // 곡사용 수직 속도
+    private float descentTargetHeight;    // 직사 탄환이 내려갈 높이 (SetDescent)
+    private float descentRemaining;       // 그 높이에 닿을 때까지 남은 수평 거리 (0이면 수평 비행)
     protected float currentLifespan;
     protected int shooterLayer;           // To ignore collision with the shooter
     protected Transform shooterTransform; // 발사자 루트/부모 트랜스폼 (자기 자신 및 자식 콜라이더 무시용)
@@ -110,6 +112,7 @@ public class Projectile : MonoBehaviour
         shooterLayer = shooterGameObjectLayer;
         shooterTransform = shooter;
         _damage = overrideDamage;
+        descentRemaining = 0f;
         ThreatMultiplier = 1f; // 풀에서 재사용될 때 이전 무기의 값이 남지 않도록
         currentLifespan = data != null ? data.lifespan : 5f;
 
@@ -159,6 +162,16 @@ public class Projectile : MonoBehaviour
         }
 
         SetupTrail();
+    }
+
+    /// <summary>
+    /// 직사 탄환이 수평 거리 distance를 나아가는 동안 targetHeight까지 내려간 뒤 수평으로 날아가게 합니다. Init 이후에 호출하세요.
+    /// 판정은 세로로 긴 콜라이더가 맡으므로 수평 경로는 바뀌지 않습니다.
+    /// </summary>
+    public void SetDescent(float targetHeight, float distance)
+    {
+        descentTargetHeight = targetHeight;
+        descentRemaining = distance;
     }
 
     /// <summary>
@@ -328,7 +341,13 @@ public class Projectile : MonoBehaviour
                 }
             }
 
-            transform.Translate(moveDirection * moveDistance, Space.World);
+            Vector3 position = transform.position + moveDirection * moveDistance;
+            if (descentRemaining > 0f)
+            {
+                position.y = Mathf.Lerp(position.y, descentTargetHeight, moveDistance / descentRemaining);
+                descentRemaining -= moveDistance;
+            }
+            transform.position = position;
         }
     }
 

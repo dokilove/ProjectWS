@@ -118,20 +118,9 @@ public class UnitWeaponSystem : MonoBehaviour
     /// </summary>
     public Vector3 GetFireDirection()
     {
-        Vector3 origin = firePoint != null ? firePoint.position : transform.position;
-
-        if (hasAimPoint)
+        if (TryGetMuzzleToAimPoint(out Vector3 fromMuzzle))
         {
-            Vector3 fromMuzzle = aimPoint - origin;
-            fromMuzzle.y = 0f;
-            Vector3 fromBody = aimPoint - transform.position;
-            fromBody.y = 0f;
-
-            // 커서가 캐릭터에 너무 가까우면(총구 오프셋 안쪽) 방향이 뒤집힐 수 있으므로 조준 방향을 사용
-            if (fromBody.sqrMagnitude > 1f && fromMuzzle.sqrMagnitude > 0.01f && Vector3.Dot(fromMuzzle, fromBody) > 0f)
-            {
-                return fromMuzzle.normalized;
-            }
+            return fromMuzzle.normalized;
         }
 
         Vector3 direction = aimDirection;
@@ -144,6 +133,37 @@ public class UnitWeaponSystem : MonoBehaviour
         Vector3 forward = turretTransform != null ? turretTransform.forward : transform.forward;
         forward.y = 0f;
         return forward.sqrMagnitude > 0.001f ? forward.normalized : Vector3.forward;
+    }
+
+    /// <summary>
+    /// 총구에서 조준 지점까지의 수평 벡터. 조준 지점이 없거나 총구에 너무 가까우면 false.
+    /// </summary>
+    private bool TryGetMuzzleToAimPoint(out Vector3 fromMuzzle)
+    {
+        fromMuzzle = Vector3.zero;
+        if (!hasAimPoint) return false;
+
+        fromMuzzle = aimPoint - (firePoint != null ? firePoint.position : transform.position);
+        fromMuzzle.y = 0f;
+        Vector3 fromBody = aimPoint - transform.position;
+        fromBody.y = 0f;
+
+        // 커서가 캐릭터에 너무 가까우면(총구 오프셋 안쪽) 방향이 뒤집힐 수 있으므로 조준 방향을 사용
+        return fromBody.sqrMagnitude > 1f && fromMuzzle.sqrMagnitude > 0.01f && Vector3.Dot(fromMuzzle, fromBody) > 0f;
+    }
+
+    /// <summary>
+    /// 발사체가 조준 지점 높이까지 내려가는 경로. 조준선 표시와 발사가 같은 값을 사용합니다.
+    /// 조준 지점이 총구보다 낮지 않으면 false (수평 비행).
+    /// </summary>
+    public bool TryGetDescent(out float targetHeight, out float distance)
+    {
+        targetHeight = aimPoint.y;
+        distance = 0f;
+        if (firePoint == null || !TryGetMuzzleToAimPoint(out Vector3 fromMuzzle) || targetHeight >= firePoint.position.y) return false;
+
+        distance = Mathf.Max(fromMuzzle.magnitude, 0.5f);
+        return true;
     }
 
     /// <summary>
@@ -301,6 +321,7 @@ public class UnitWeaponSystem : MonoBehaviour
 
         // 포탑의 현재 forward(회전 지연 포함) 대신, 조준선과 동일한 실제 조준 방향으로 발사
         Vector3 baseFireDirection = GetFireDirection();
+        bool descends = TryGetDescent(out float descentHeight, out float descentDistance);
 
         for (int i = 0; i < weaponData.projectilesPerShot; i++)
         {
@@ -324,6 +345,7 @@ public class UnitWeaponSystem : MonoBehaviour
                 {
                     Transform shooterRoot = _unit != null ? _unit.transform : transform.root;
                     projectile.Init(weaponData.projectileData, fireDirection, _unit.gameObject.layer, finalDamage, null, shooterRoot);
+                    if (descends) projectile.SetDescent(descentHeight, descentDistance);
                     projectile.ThreatMultiplier = weaponData.threatMultiplier;
                 }
             }
