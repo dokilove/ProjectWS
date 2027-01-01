@@ -1,5 +1,5 @@
 # 3면도 기준 SD 캐릭터 생성 스크립트 (Blender 3.3+)
-# blender -b --factory-startup -P build_character.py -- <CharBase.fbx> <출력 폴더>
+# blender -b --factory-startup -P build_character.py -- <CharBase.fbx> <출력 폴더> [Unity 쪽 FBX/텍스처 폴더]
 # 좌표 단위는 3면도 픽셀. X=캐릭터 왼쪽(+), Y=뒤(+), Z=위(+), 바닥=0
 import bpy, bmesh, sys, os, math
 import numpy as np
@@ -57,20 +57,22 @@ def ring(W,D,B,a,z):
 
 # ---------------------------------------------------------------- 아틀라스 / 메시 빌더
 class Atlas:
-    def __init__(s,name,size): s.name=name; s.n=size; s.img=np.zeros((size,size,3)); s.sky=np.zeros(size,int); s.y=s.h=0
+    def __init__(s,name,size,K=1):   # K: 텍스처 해상도 배율 (배치·UV 는 그대로)
+        s.name=name; s.n=size; s.K=K; s.img=np.zeros((size*K,size*K,3))
+        s.sky=np.zeros(size,int); s.y=s.h=0
     def alloc(s,w,h):
         w,h=int(w),int(h)
         best=min((int(s.sky[x:x+w].max()),x) for x in range(0,s.n-w+1,2)); y,x=best   # 스카이라인 패킹
         assert y+h<=s.n,(s.name,'atlas full',y+h)
         s.sky[x:x+w]=y+h; s.h=int(s.sky.max()); return (x,y,w,h)
     def paint(s,r,P,painter):   # P: rows x cols x 3 위치 맵 (row0 = 위)
-        x,y,w,h=r; pad=3
-        u=np.clip((np.arange(w)+.5-pad)/(w-2*pad),0,1); v=np.clip((np.arange(h)+.5-pad)/(h-2*pad),0,1)
+        x,y,w,h=r; pad=3; K=s.K; q=K*2   # 픽셀마다 2x2 로 칠한 뒤 평균을 내 계단 현상을 없앰
+        u=np.clip(((np.arange(w*q)+.5)/q-pad)/(w-2*pad),0,1); v=np.clip(((np.arange(h*q)+.5)/q-pad)/(h-2*pad),0,1)
         U,V=np.meshgrid(u,v); R,C=P.shape[:2]
         fr=V*(R-1); fc=U*(C-1); i=np.minimum(fr.astype(int),R-2); j=np.minimum(fc.astype(int),C-2)
         a=(fr-i)[...,None]; b=(fc-j)[...,None]
         M=(P[i,j]*(1-b)+P[i,j+1]*b)*(1-a)+(P[i+1,j]*(1-b)+P[i+1,j+1]*b)*a
-        s.img[y:y+h,x:x+w]=np.clip(painter(U,V,M[...,0],M[...,1],M[...,2]),0,1)
+        c=np.clip(painter(U,V,M[...,0],M[...,1],M[...,2]),0,1); s.img[y*K:(y+h)*K,x*K:(x+w)*K]=c.reshape(h*K,2,w*K,2,3).mean((1,3))
     def uv(s,r,u,v):
         x,y,w,h=r; pad=3
         return ((x+pad+u*(w-2*pad))/s.n, 1-(y+pad+v*(h-2*pad))/s.n)
@@ -103,7 +105,7 @@ class Part:
                 if sg<0: L=L[::-1]
                 s.f.append([o+l.vert.index for l in L]); s.uv.append([tuple(l[lay].uv) for l in L])
         bm.free()
-    def grid(s,P,size,painter,wf,closed=False,cap0=False,cap1=False,mirror=False,uvf=None,thick=0,inner=None,flip=None,fin=False,drop=None):   # fin: P 가 최종 비율 좌표
+    def grid(s,P,size,painter,wf,closed=False,cap0=False,cap1=False,mirror=False,uvf=None,thick=0,inner=None,flip=None,fin=False,drop=None,skip=None):   # fin: P 가 최종 비율 좌표. skip(겉0/안1, 행, 열): 만들지 않을 면
         P=np.array(P,float)
         assert np.isfinite(P).all(),'NaN in grid'
         if fin: P[...,2]=unz(P[...,2])
@@ -119,7 +121,7 @@ class Part:
         for i in range(R-1):
             for j in range(C-1):
                 q=[(i,j),(i,j+1),(i+1,j+1),(i+1,j)]
-                if drop and all(drop(P[a]) for a in q): continue
+                if drop and all(drop(P[a]) for a in q) or skip and skip(0,i,j): continue
                 F.append([idx[a] for a in q]); UV.append([uv(*a) for a in q])
         for on,i in ((cap0,0),(cap1,R-1)):
             if on:
@@ -136,6 +138,7 @@ class Part:
             uv2=lambda i,j:s.at.uv(r2,j/(C-1),i/(R-1))
             for i in range(R-1):
                 for j in range(C-1):
+                    if skip and skip(1,i,j): continue
                     q=[(i,j),(i+1,j),(i+1,j+1),(i,j+1)]
                     F.append([I(*a) for a in q]); UV.append([uv2(*a) for a in q])
             B=[((0,j),(0,j+1)) for j in range(C-1)]+[((R-1,j+1),(R-1,j)) for j in range(C-1)]+[((i+1,0),(i,0)) for i in range(R-1)]+[((i,C-1),(i+1,C-1)) for i in range(R-1)]
@@ -147,7 +150,7 @@ class Part:
         P=[[np.array(c)+np.array(a)*math.sin(t)-np.array(b)*math.cos(t) for t in np.linspace(0,2*math.pi,n+1)] for c,a,b in zip(C,ax,ay)]
         s.grid(P,size,painter,wf,closed=True,**k)
 
-BODY=Part('Body',Atlas('Body',1024)); FACE=Part('Face',Atlas('Face',1024)); HAIR=Part('Hair',Atlas('Hair',1024))
+BODY=Part('Body',Atlas('Body',1024,2)); FACE=Part('Face',Atlas('Face',1024)); HAIR=Part('Hair',Atlas('Hair',1024))
 
 # ---------------------------------------------------------------- 관절 위치
 J={'Pelvis':(0,0,215),'Spine':(0,0,245),'Spine1':(0,0,285),'Spine2':(0,0,325),'Neck':(0,2,394),'Head':(0,0,408),
@@ -196,9 +199,9 @@ def w_coat(p):
     t=float(sstep(222,170,p[2])) if False else float(np.clip((222-p[2])/50,0,1)); e={}
     for k,v in d.items(): e[k+'_01']=v*(1-t); e[k+'_02']=v*t
     return lerpw(norm(e),up,float(np.clip((p[2]-240)/32,0,1)))
-def w_cape(p):
-    t=float(np.clip((abs(p[0])-48)/50,0,1)*np.clip((392-p[2])/30,0,1))*.6
-    return norm({'Spine2':1-t,side(p)+' UpperArm':t})
+def w_cape(p):   # 옆은 팔을, 앞자락 끝은 그 절반만 따라가 소매 위에 걸쳐지고, 등판과 목둘레는 몸에 남음. 깃도 같은 규칙을 써서 서로 뚫지 않음
+    q=side(p); f=fp(p); a=math.degrees(math.atan2(abs(f[0]),2-f[1])); t=(1-float(sstep(90,140,a)))*(1-.5*float(sstep(80,35,a)))*float(sstep(45,80,math.hypot(f[0],f[1]-2)))
+    return norm({'Spine2':1-t,q+' UpperArm':t})
 def w_skirt(p):   # 치마와 재킷 밑단이 허벅지를 따라감. 앞쪽은 많이, 뒤쪽은 덜
     t=float(np.clip((236-p[2])/42,0,1))*float(np.interp(p[1],[-30,35],[.92,.45])); l=float(sstep(-34,34,p[0]))
     return norm({'Pelvis':1-t,'L Thigh':t*l,'R Thigh':t*(1-l)})
@@ -315,6 +318,26 @@ def eye_mesh(L):
     P=[]
     for i in range(9): t=i/4-1; x=5*t; z=333.8-2*t*t; h=.3+.6*(1-t*t); y=face_y(x,z); P.append([np.array([x,y+.3,z+h]),np.array([x,y-.7,z]),np.array([x,y+.3,z-h]),np.array([x,y+.3,z+h])])
     FACE.grid(P,(16,16),dark('8f5450'),w_head,closed=True,fin=True)
+def stitch(a,b,ua,ub,closed=True):   # 두 고리(정점 번호)를 매개변수 순서대로 삼각형으로 이음
+    F=[]; i=j=0; n,m=len(a),len(b)
+    if closed: a,b=a+a[:1],b+b[:1]; ua,ub=list(ua)+[ua[0]+1],list(ub)+[ub[0]+1]
+    else: n-=1; m-=1
+    while i<n or j<m:
+        if j==m or i<n and ua[i+1]+ua[i]<ub[j+1]+ub[j]: F.append([a[i],b[j],a[i+1]]); i+=1
+        else: F.append([a[i],b[j],b[j+1]]); j+=1
+    return F
+def orient(F,k=0):   # k 번째 면의 방향에 나머지 면을 맞춤
+    E={}; seen={k}; st=[k]
+    for i,f in enumerate(F):
+        for e in zip(f,f[1:]+f[:1]): E.setdefault(frozenset(e),[]).append(i)
+    while st:
+        i=st.pop()
+        for e in zip(F[i],F[i][1:]+F[i][:1]):
+            for j in E[frozenset(e)]:
+                if j in seen: continue
+                if e in list(zip(F[j],F[j][1:]+F[j][:1])): F[j]=F[j][::-1]
+                seen.add(j); st.append(j)
+    return F
 def face_mesh():
     # 참고 영상의 면 흐름을 간략화: 눈 둘레 고리 -> 콧대 -> 턱선 띠 -> 입 둘레 고리 -> 볼 채우기 -> 이마/옆머리 -> 턱 밑.
     # 반쪽만 만들고 대칭. 눈 안쪽은 평평하게 채움 (텍스처로 그림)
@@ -355,6 +378,7 @@ def face_mesh():
     f('c324','c319','P1','U3'); f('c319','J0','J2','P1'); f('U2','U3','P1','P2'); f('P1','J2','J3','P2'); f('U2','P2','L1'); f('P2','J3','J4','L1'); f('L1','J4','J5','L2'); f('L2','J5','J6','K3')   # 턱선 띠
     f('K3','J6','J7','A2'); f('E5','K3','A2'); f('E4','E5','A2','A1'); f('E3','E4','A1','A0')
     for (_,a,j),(_,b,k) in zip(side_,side_[1:]):
+        if a in 'AB': continue   # 귀가 붙는 자리는 비워 두고 ear_mesh 에서 이음
         f(a+'0',a+'1',b+'1',b+'0'); f(a+'1',a+'2',b+'2',b+'1'); f(a+'2','J%d'%j,'J%d'%k,b+'2')
     low=['c380','E1','E2','E3','A0','B0','D0','G0']
     for i in range(7):
@@ -362,9 +386,16 @@ def face_mesh():
         for q in range(4): f('T%s%d'%(a,q+1),'T%s%d'%(a,q),'T%s%d'%(b,q),'T%s%d'%(b,q+1))
     for a in J: V['N'+a]=np.array([V[a][0]*.24,V[a][1]*.24+2,V[a][2]*.5+165])                 # 턱 밑에서 목으로
     for a,b in zip(J,J[1:]): f(a,'N'+a,'N'+b,b)
+    NR=13.5   # 구멍 가장자리를 목 굵기에 맞춤
     # 실측 윤곽에 맞춘 뒤, 머리카락에 가려지지 않는 앞면만 한 단계 더 나눔
     for n in V:
         if n[:2]!='NJ' and n[0]!='I': V[n]=face_fit(V[n],n in J)
+    for a in J:
+        q,o=V['N'+a],V[a]
+        for t_ in np.linspace(0,.6,61):
+            g=q+(o-q)*t_
+            if math.hypot(g[0],g[1]-1)>=NR: break
+        V['N'+a]=g
     def mid(a,b):
         a,b=sorted((a,b)); k='m|%s|%s'%(a,b)
         if k not in V: m_=(V[a]+V[b])/2; V[k]=eye_pt(m_[0],m_[2]) if a[0]=='I' and b[0]=='I' else face_fit(m_,a in J and b in J)
@@ -388,7 +419,19 @@ def face_mesh():
             FF.append([ix[a] for a in q]); UV.append([FACE.at.uv(r2,(V[a][1]+40)/84,(449-V[a][2])/95) for a in q]); continue
         FF.append([ix[a] for a in q]); UV.append([FACE.at.uv(r,*((.5,.985) if a[:2]=='NJ' else face_uv(V[a]))) for a in q])
     FACE.add([np.array([V[n][0],V[n][1],float(unz(V[n][2]))]) for n in nm],FF,UV,w_head,flip=False,mirror=True)
-face_mesh()
+    cnt={}
+    for q in F:
+        for e in zip(q,q[1:]+q[:1]): cnt[frozenset(e)]=cnt.get(frozenset(e),0)+1
+    nx={}
+    for e,c in cnt.items():
+        if c==1:
+            a,b=e; nx.setdefault(a,[]).append(b); nx.setdefault(b,[]).append(a)
+    lp=['A1',nx['A1'][0]]
+    while lp[-1]!='A1': lp.append(next(x for x in nx[lp[-1]] if x!=lp[-2]))
+    def side_uv(P):   # 얼굴 옆면과 같은 그림을 이어 씀
+        return [FACE.at.uv(r2,(p[1]+40)/84,(449-p[2])/95) for p in P] if min(p[2] for p in P)>=352 else [FACE.at.uv(r,*face_uv(p)) for p in P]
+    return [V[n] for n in lp[:-1]],[V['N'+a] for a in J],side_uv
+EAR_HOLE,NECK_HOLE,side_uv=face_mesh()
 # 귀: 유니티짱의 구조를 참고 - 앞쪽은 볼에 붙고, 테두리가 옆·뒤로 벌어지며, 가운데 한 점만 오목함
 def ear_mesh():
     RM=[(62.5,.5,374),(67,4.8,373),(70,9,367),(70.2,10.2,358.5),(67.6,9.2,350),(62.6,6.6,343),(56.5,3,339)]
@@ -397,27 +440,43 @@ def ear_mesh():
     def pt(U,V,X,Y,Z):
         c=flat(U,SK); d=np.hypot((U-.58)/.42,(V-.42)/.44); c=mix(c,hexc('edbdb1'),(1-sstep(.58,.70,d))*.9); return mix(c,hexc('b97c70'),np.exp(-((d-.68)/.045)**2)*sstep(.30,.46,U)*.9)
     r=FACE.at.alloc(110,150); FACE.at.paint(r,np.zeros((2,2,3)),pt); n=len(RM)
-    V=[np.array(p,float) for p in RM+FR+[CE]+[(x-3.6,y+2.8,z) for x,y,z in RM]+[(52,y*.6+3,356+(z-356)*.8) for x,y,z in RM]]; F=[]
+    V=[np.array(p,float) for p in RM+FR+[CE]+[(x-3.6,y+2.8,z) for x,y,z in RM]+[tuple(p) for p in EAR_HOLE]]; F=[]
     c=n+2; b=n+3; h=b+n
-    for i in range(n-1): F+=[([i,b+i,b+i+1,i+1],1),([b+i,h+i,h+i+1,b+i+1],1)]
+    for i in range(n-1): F+=[([i,b+i,b+i+1,i+1],1)]
     lp=list(range(n))+[n+1,n]; m0=np.mean([V[i] for i in lp],axis=0); ir=[]
     for i in lp: ir.append(len(V)); V.append(m0+(V[i]-m0)*.66+np.array([-3.4,2.2,0])*(1 if i<n else .4))
     V[c]=m0+np.array([-4.6,3.,0])
     for i in range(len(lp)): j=(i+1)%len(lp); F+=[([lp[i],lp[j],ir[j],ir[i]],0),([ir[i],ir[j],c],0)]
-    FF=[]; UV=[]
-    for q,k in F:
-        P=[V[i] for i in q]; nn=sum(np.cross(P[i]-P[0],P[i+1]-P[0]) for i in range(1,len(P)-1)); d=nn@(np.mean(P,axis=0)-np.array([59,3,356]) if k else np.array([1,-.5,0]))
-        if d<0: q=q[::-1]
+    # 귀 둘레와 얼굴 구멍을 이음. 옆에서 본 각도 순서로 짝지음
+    ang=lambda i:(math.atan2(V[i][1]-5,V[i][2]-361)/(2*math.pi))%1; o1=sorted([0,n,n+1,n-1]+list(range(b,b+n)),key=ang); o2=sorted(range(h,h+len(EAR_HOLE)),key=ang)
+    F=[q for q,_ in F]; k0=len(F); F+=stitch(o1,o2,[ang(i) for i in o1],[ang(i) for i in o2])
+    i0=next(i for i,q in enumerate(F) if c in q); P=[V[i] for i in F[i0]]
+    if np.cross(P[1]-P[0],P[2]-P[0])@np.array([1,-.5,0])<0: F[i0]=F[i0][::-1]
+    F=orient(F,i0); FF=[]; UV=[]
+    for k,q in enumerate(F):
+        if k>=k0 and (all(i>=h or i in (0,n,n+1,n-1) for i in q) or sum(i>=h for i in q)>1 and np.mean([V[i][2] for i in q])>370): FF.append(q); UV.append(side_uv([V[i] for i in q])); continue
         FF.append(q); UV.append([FACE.at.uv(r,min(.98,max(.02,(V[i][1]+8)/26)),min(.98,max(.02,(377-V[i][2])/41))) for i in q])
     FACE.add([np.array([p[0],p[1],float(unz(p[2]))]) for p in V],FF,UV,w_head,flip=False,mirror=True)
 ear_mesh()
-FACE.grid([[ring(W,D,B,t,z) for t in np.linspace(-math.pi,math.pi,13)] for z,W,D,B in ((437,15,12,17),(412,15,14,17),(402,14.5,14,16),(386,17,16,17))],(110,60),skin((398,410)),lambda p:norm({'Neck':1}) if p[2]<405 else norm({'Head':.6,'Neck':.4}),closed=True)
+def neck_mesh():   # 목: 턱 밑 구멍의 가장자리에서 바로 이어져 내려옴
+    Z=((437,15,12,17),(412,15,14,17),(402,14.5,14,16),(386,17,16,17)); P=np.array([[ring(W,D,B,t,z) for t in np.linspace(-math.pi,math.pi,13)] for z,W,D,B in Z]); r=FACE.at.alloc(110,60); FACE.at.paint(r,P,skin((398,410)))
+    top=[np.array(p,float) for p in NECK_HOLE]; top=[p*np.array([-1,1,1]) for p in top[:0:-1]]+top; e=top[-1]; top+=[np.array([0,16.,e[2]])]   # 뒤 가운데 점은 머리카락에 가려짐
+    V=[np.array([p[0],p[1],float(unz(p[2]))]) for p in top]; n=len(V); rows=[]
+    for k in (2,3): rows.append(list(range(len(V),len(V)+12))); V+=[P[k][j] for j in range(12)]
+    ua=lambda i:(math.atan2(V[i][0],-(V[i][1]-1))/(2*math.pi)+.5)%1; A=sorted(range(n),key=ua); F=stitch(A,rows[0],[ua(i) for i in A],[j/12 for j in range(12)])
+    F+=[[rows[0][j],rows[0][(j+1)%12],rows[1][(j+1)%12],rows[1][j]] for j in range(12)]; k=len(F)-6; c=np.mean([V[i] for i in F[k]],axis=0); q=[V[i] for i in F[k]]
+    if np.cross(q[1]-q[0],q[2]-q[0])@np.array([c[0],c[1],0])<0: F[k]=F[k][::-1]
+    F=orient(F,k); UV=[]
+    for q in F:
+        u=[ua(i) for i in q]; u=[x+1 if max(u)-x>.5 else x for x in u]; UV.append([FACE.at.uv(r,min(1,x),float(np.interp(-V[i][2],[-437,-412,-402,-386],[0,1/3,2/3,1]))) for x,i in zip(u,q)])
+    FACE.add(V,F,UV,lambda p:norm({'Neck':1}) if p[2]<405 else norm({'Head':.6,'Neck':.4}),flip=False)
+neck_mesh()
 # 다리
 def leg_paint(U,V,X,Y,Z):
     c=flat(U,SK); Zf=fz(Z); c=mix(c,hexc('e6bcb9'),sstep(122,146,Zf)*.85); f=(np.abs(U-.5)<.25); return mix(c,hexc('f7c9c3'),np.exp(-((U-.5)/.075)**2-((Zf-103)/5)**2)*f*.6)
 el=lambda z,cx,cy,r,ry,n:[np.array([cx+r*math.sin(t),cy-ry*math.cos(t),z]) for t in np.linspace(-math.pi,math.pi,n+1)]
 # 무릎·팔꿈치: SD 유니티짱의 분할을 그대로 사용 (extract_joints.py 로 추출, 유니티짱 라이선스 적용 데이터)
-def joint(part,m,size,painter,wf,ax0,ax1,ext,scale=1.,keep=None):
+def joint(part,m,size,painter,wf,ax0,ax1,ext,scale=1.,keep=None,level=None):
     # ext(p): 위쪽 가장자리 고리를 안쪽 링으로 늘릴 위치. UV 는 축 둘레 각도 x 축 방향
     ax0=np.array(ax0,float); d=np.array(ax1,float)-ax0; Ln=np.linalg.norm(d); d/=Ln; V=[np.array(p,float) for p in m['V']]; F=[list(f) for f in m['F']]
     V=[ax0+d*((p-ax0)@d)+(p-ax0-d*((p-ax0)@d))*scale for p in V]
@@ -428,6 +487,14 @@ def joint(part,m,size,painter,wf,ax0,ax1,ext,scale=1.,keep=None):
         while s in nx: l.append(s); s=nx.pop(s)
         loops.append(l)
     top=min(loops,key=lambda l:np.mean([(V[i]-ax0)@d for i in l])); new={}
+    if level:   # 높이가 level 보다 낮은 정점을 높은 정점들이 이루는 단면까지 먼저 올림 (홈이 생겨 외곽선이 비치는 것을 막음)
+        cx,cy=np.mean([V[i][:2] for i in top],axis=0); pa=lambda p:math.atan2(p[0]-cx,-(p[1]-cy)); hi_=[i for i in top if V[i][2]>=level]; ha=[pa(V[i]) for i in hi_]; up={}
+        for i in top:
+            if V[i][2]>=level: up[i]=i; continue
+            a=pa(V[i]); rr,zz=[float(np.interp(a,*map(list,zip(*sorted(zip(ha,q)))),period=2*math.pi)) for q in ([math.hypot(V[k][0]-cx,V[k][1]-cy) for k in hi_],[V[k][2] for k in hi_])]
+            up[i]=len(V); V.append(np.array([cx+rr*math.sin(a),cy-rr*math.cos(a),zz]))
+        F+=[[j,i,up[i],up[j]] for i,j in zip(top,top[1:]+top[:1]) if up[i]!=i or up[j]!=j]; top=[up[i] for i in top]
+        F=[[k for n_,k in enumerate(f) if k not in f[:n_]] for f in F]
     for i in top: new[i]=len(V); V.append(np.array(ext(V[i]),float))
     F+=[[j,i,new[i],new[j]] for i,j in zip(top,top[1:]+top[:1])]
     e1=np.cross(d,[0,1.,0]); e1/=np.linalg.norm(e1); e2=np.cross(e1,d); e2=e2 if e2[1]>0 else -e2
@@ -440,7 +507,7 @@ def joint(part,m,size,painter,wf,ax0,ax1,ext,scale=1.,keep=None):
 LEG0=[list(p) for p in JT['leg']['V']]
 def leg_ext(p): t=math.atan2(p[0]-44,-(p[1]+22)); return (40+22.5*math.sin(t),-16-27*math.cos(t),163)
 JT['leg']['V']=[[52+(x-52)*k,2+(y-2)*k,z] for x,y,z in JT['leg']['V'] for k in [1 if z>66 else .72]]   # 부츠 속에 숨는 종아리는 가늘게
-joint(FACE,JT['leg'],(200,160),leg_paint,w_leg,(42,-14,166),(52,2,40),leg_ext,keep=lambda p:p[2]>64)
+joint(FACE,JT['leg'],(200,160),leg_paint,w_leg,(42,-14,166),(52,2,40),leg_ext,keep=lambda p:p[2]>64,level=125)
 # 유니티짱 종아리 단면 실측 (높이, x 최소/최대, y 최소/최대). 부츠가 이 선을 따라 발목까지 완만하게 이어짐
 LS=np.array([(16,37,61,-12.5,18.2),(20,36.7,62,-11.8,17.8),(25,36.4,63.2,-12,18.1),(30,36.4,64.5,-13.2,18.3),(36,36.5,66,-14.4,18.6),(42,35.9,67.6,-16.1,18.9),(48,35.1,69,-18.2,19.1),(54,34.3,70.4,-20.3,19.2),(60,33.4,71.9,-22.5,19.3),(66,32.9,72.4,-25,19.4),(72,32.5,73,-27.6,18.3),(78,32,72.4,-31.2,16.9),(86,30.5,70.8,-35.6,13.3)],float)
 def leg_sec(z,m): a,b,c,d=[float(np.interp(z,LS[:,0],LS[:,k])) for k in range(1,5)]; return ((a+b)/2,(c+d)/2,(b-a)/2*1.04+m,(d-c)/2*1.04+m)
@@ -487,7 +554,7 @@ for z,W,D,B in ((232,60,59,49),(205,69,67,56),(171,83,78,67)):
         for a,m in ((a0,1+.035*q),(a0+.13,1-.06*q)): row.append(ring(W*m,D*m,B*m,a,z))
     row.append(row[0].copy()); sk.append(row)
 BODY.grid(sk,(380,110),paint_skirt,w_skirt,closed=True)
-BODY.grid([[p*np.array([k,k,0])+np.array([0,0,z]) for p in sk[2]] for k,z in ((.985,171.3),(0,196))],(24,24),dark('332c22'),w_skirt,closed=True,flip=True)
+BODY.grid([[p*np.array([k,k,0])+np.array([0,0,z]) for p in sk[2]] for k,z in ((1,171),(0,196))],(24,24),dark('332c22'),w_skirt,closed=True,flip=True)
 # 벨트
 def paint_belt(U,V,X,Y,Z):
     c=flat(U,'65463f'); c=mix(c,hexc('7d5a51'),ln(V-.35,.12,.2)*.6); c=mix(c,hexc('35231f'),1-sstep(.03,.1,np.minimum(V,1-V))); return mix(c,hexc('452e29'),ln(V-.16,.02,.03)*.6+ln(V-.84,.02,.03)*.6)
@@ -514,6 +581,7 @@ CN=[(x,-47.5-3*(1-(x/24)**2),373-9*(1-(x/24)**2)) for x in np.linspace(-24,24,9)
 BODY.tube(CN,[(0,0,1.7)]*9,[(0,1.3,0)]*9,3,(20,160),chain,w_const('Spine2'))
 # 코트
 CT=[(394,20,24,20,.75,0),(380,45,37,28,.52,0),(345,50,49,38,.74,0),(302,55,55,42,.90,0),(276,64,64,50,.86,0),(248,77,75,59,.90,0),(220,92,82,69,.92,0),(182,116,78,82,.86,0),(143,140,64,95,.74,36)]
+CT=sorted([c for c in CT if c[0]!=345]+[(z,)+tuple(float(np.interp(z,[c[0] for c in CT][::-1],[c[k] for c in CT][::-1])) for k in range(1,6)) for z in (361.5,341,321.4)],key=lambda c:-c[0])
 def coat_pts():
     out=[];n=18
     for i,(z,W,D,B,ae,dr) in enumerate(CT):
@@ -531,10 +599,14 @@ def paint_coat(U,V,X,Y,Z):
     # 옆 사선 주머니
     pk=[(-10,240),(32,246),(44,200),(4,192)]; m=(np.abs(X)>50); c=mix(c,hexc(LINE),stroke(Y,Z,pk,.5,closed=True)*m*.7); c=mix(c,hexc(LINE),stroke(Y,Z,[(-7,228),(35,234)],.4)*m*.6)
     # 뒤 맞주름: 안으로 접힌 어두운 삼각 면
-    for sg in (1,-1):
-        pl_=[(sg*20,262),(sg*34,143),(sg*104,143)]; c=mix(c,hexc('4a422f'),polymask(X,Z,pl_)*(Y>0)*.85); c=mix(c,hexc(LINE),np.maximum(stroke(X,Z,pl_[:2],.6),stroke(X,Z,[pl_[0],pl_[2]],.6))*(Y>0)*.8)
+    j=np.abs(U*18-9); t=np.clip((262-Z)/119,0,1); cw=18+18*t; d1=(j-1)*cw; d2=(np.interp(Z,[143,182,220,248,262],[3,2.85,2.46,1.68,1.1])-j)*cw; on=sstep(262.5,261,Z)   # 1번 열에서 시작해 밑단에서 3번 열까지 벌어짐 (접힌 면 위에서도 뒤에서 볼 때 곧은 선이 되는 위치)
+    c=mix(c,hexc('4a422f'),np.clip(np.minimum(d1,d2)/.5+.5,0,1)*on*.85); c=mix(c,hexc(LINE),np.maximum(ln(d1,.6)*(d2>-.6),ln(d2,.75)*(d1>-.6))*on*.8)
     return mix(c,hexc(LINE),sstep(.992,.997,V))
-BODY.grid(coat_pts(),(540,300),paint_coat,w_coat,thick=3,inner=((120,90),lambda U,V,X,Y,Z:mix(flat(U,'3d3634'),hexc('2c2626'),sstep(.4,1,1-V))))
+# 진동 둘레: 1~4행, 2~5열(반대쪽은 13~16열)의 면 9개를 비우고 그 둘레 12점에 소매를 바로 이음. 재킷에 가려지는 위쪽 안감은 만들지 않음
+ARMC=np.array([48,2,276.])
+def w_coat_arm(p): q=fp(p); k=.5*(1-float(sstep(14,40,np.linalg.norm(np.array([abs(q[0]),q[1],q[2]])-ARMC)))); return lerpw(w_coat(p),norm({side(p)+' Clavicle':.3,side(p)+' UpperArm':.7}),k)
+def coat_skip(l,i,j): return i<4 and 2<=j<=15 if l else 1<=i<=3 and (2<=j<=4 or 13<=j<=15)
+BODY.grid(coat_pts(),(540,300),paint_coat,w_coat_arm,skip=coat_skip,thick=3,inner=((120,90),lambda U,V,X,Y,Z:mix(flat(U,'3d3634'),hexc('2c2626'),sstep(.4,1,1-V))))
 # 케이프
 CP=[(397,21,25,21,.92,0),(390,38,35,30,.66,2),(378,66,44,41,.66,6),(355,83,53,53,.46,12),(330,97,57,63,.47,18),(303,107,59.5,70,.50,30),(292,109,61,73,.50,37)]
 def cape_pts(): return [[ring(W,D,B,a,z+up*math.sin(a)**2) for a in np.linspace(ae,2*math.pi-ae,17)] for z,W,D,B,ae,up in CP if z!=390]
@@ -545,39 +617,109 @@ def paint_cape(U,V,X,Y,Z):
 BODY.grid(cape_pts(),(500,190),paint_cape,w_cape,thick=3,inner=((90,50),dark('392927')))
 def paint_collar(U,V,X,Y,Z):
     e=np.minimum(U,1-U)*2; c=mix(flat(U,'694c49'),hexc('54393a'),V*.6); return mix(c,hexc('2b1b1a'),np.maximum(1-sstep(.01,.03,e),sstep(.92,.97,V)))
-BODY.grid([arc(22,26,23,.80,13,lambda a:402-4*fr(a)),arc(29,33,28,.76,13,lambda a:402-8*fr(a)),arc(51,53,42,.62,13,lambda a:395-15*fr(a)),arc(63,61,48,.52,13,lambda a:388-34*fr(a,3))],(300,56),paint_collar,w_const('Spine2'),thick=2.2,inner=((60,20),dark('392927')))
+BODY.grid([arc(22,26,23,.80,13,lambda a:402-4*fr(a)),arc(29,33,28,.76,13,lambda a:402-8*fr(a)),arc(51,53,42,.62,13,lambda a:395-15*fr(a)),arc(63,61,48,.52,13,lambda a:388-34*fr(a,3))],(300,56),paint_collar,w_cape,thick=2.2,inner=((60,20),dark('392927')))
 # 소매
 A=np.array(JF['Hand'],float)-np.array(JF['UpperArm']); A/=np.linalg.norm(A); AY=np.cross(A,[0,1,0]); AY/=np.linalg.norm(AY); AX=np.cross(AY,A)
 sh=np.array(JF['UpperArm'],float)
 def sleeve_paint(U,V,X,Y,Z): return mix(mix(flat(U,OL),hexc('4f4631'),1-sstep(.25,.55,V)),hexc('6b6146'),ln(V-.78,.03,.05)*.7)
-def arm_ext(p): q=p-sh; t=q@A; v=q-A*t; return sh-A*4+v/np.linalg.norm(v)*11
-joint(BODY,JT['arm'],(200,130),sleeve_paint,w_arm,sh,sh+A*100,arm_ext,scale=.88)
+def cuff_ring(t,r): return [sh+A*t+AX*r*math.sin(x)-AY*r*math.cos(x) for x in np.linspace(0,2*math.pi,13)[:-1]]
+CUFF=((78,17),(79,22),(101,21.8),(102.5,21),(102.5,14.6)); SHIRT=((102.5,14.6),(108,15),(108,13),(99,12))   # 이웃한 고리를 똑같이 맞춰 한 덩어리로 붙음
+def sleeve():   # 코트 진동 둘레 -> 어깨 -> 유니티짱 팔꿈치 분할 -> 소맷단 첫 고리
+    m=JT['arm']; V=[np.array(p,float) for p in m['V']]; V=[sh+A*((p-sh)@A)+(p-sh-A*((p-sh)@A))*.88 for p in V]; T=[(p-sh)@A for p in V]; F=[list(f) for f in m['F'] if all(30<=T[i]<=70 for i in f)]
+    E={(i,j) for f in F for i,j in zip(f,f[1:]+f[:1])}; nx={i:j for i,j in E if (j,i) not in E}; L=[]
+    while nx:
+        k=next(iter(nx)); l=[]
+        while k in nx: l.append(k); k=nx.pop(k)
+        L.append(l)
+    L.sort(key=lambda l:np.mean([T[i] for i in l])); assert [len(l) for l in L]==[12,12],[len(l) for l in L]
+    def match(l,Q):   # 고리 l 의 각 점에 짝이 되는 Q 의 점 (가장 덜 비틀리는 짝)
+        return min(([Q[(o+d*i)%12] for i in range(12)] for o in range(12) for d in (1,-1)),key=lambda c:sum(np.linalg.norm(V[i]-q)**2 for i,q in zip(l,c)))
+    def strip(a,b): F.extend([a[(i+1)%12],a[i],b[i],b[(i+1)%12]] for i in range(12))
+    def put(P): V.extend(P); return list(range(len(V)-len(P),len(V)))
+    C=[[fp(p) for p in row] for row in coat_pts()]; H=[C[1][j] for j in (2,3,4,5)]+[C[2][5],C[3][5]]+[C[4][j] for j in (5,4,3,2)]+[C[3][2],C[2][2]]
+    H=match(L[0],H); M=[]
+    for i,h in zip(L[0],H): q=(V[i]+h)/2; u=V[i]-sh-A*T[i]; M.append(q+AY*2.6*max(0,float(u@AY)/np.linalg.norm(u)))   # 어깨 위를 살짝 둥글게
+    mid=put(M); strip(L[0],mid); strip(mid,put(H)); strip(L[1],put(match(L[1],cuff_ring(*CUFF[0]))))
+    ms={tuple(np.round(p,1)) for p in M}
+    def wf(p):
+        q=fp(p); k=tuple(np.round([abs(q[0]),q[1],q[2]],1)); return norm({'Spine2':.2,side(p)+' Clavicle':.2,side(p)+' UpperArm':.6}) if k in ms else w_arm(p)
+    rg=BODY.at.alloc(200,130); BODY.at.paint(rg,np.zeros((2,2,3)),sleeve_paint); used=sorted({i for f in F for i in f}); an={i:math.atan2((V[i]-sh)@AX,-(V[i]-sh)@AY)/(2*math.pi)+.5 for i in used}; UV=[]
+    for f in F:
+        a=[an[i] for i in f]; a=[x+1 if max(a)-x>.5 else x for x in a]; UV.append([BODY.at.uv(rg,min(.995,x),min(1,max(0,((V[i]-sh)@A+4)/91))) for x,i in zip(a,f)])
+    BODY.add([np.array([p[0],p[1],float(unz(p[2]))]) for p in V],F,UV,wf,mirror=True)
+sleeve()
 def cuff_paint(U,V,X,Y,Z): return mix(mix(flat(U,'8a7f60'),hexc(LINE),1-sstep(.02,.06,np.minimum(V,1-V))),hexc(LINE),ln(V-.55,.006,.012)*.8)
-BODY.tube([sh+A*t for t in (78,79,102,103.5,97)],[AX*r for r in (17,22,21.6,17,12)],[AY*r for r in (17,22,21.6,17,12)],12,(200,56),cuff_paint,w_arm,mirror=True,fin=True)
-BODY.tube([sh+A*t for t in (94,108)],[AX*r for r in (14.5,15)],[AY*r for r in (14.5,15)],12,(60,16),dark('ddd5d0'),w_arm,mirror=True,fin=True)
+for rs,size,pt_ in ((CUFF,(200,56),cuff_paint),(SHIRT,(60,16),dark('ddd5d0'))): BODY.tube([sh+A*t for t,_ in rs],[AX*q for _,q in rs],[AY*q for _,q in rs],12,size,pt_,w_arm,mirror=True,fin=True)
 # 장갑
 wr=np.array(JF['Hand'],float); H=np.array([.78,-.02,-.62]); H/=np.linalg.norm(H); HT_=np.cross(H,[0,1,0]); HT_/=np.linalg.norm(HT_); HW=np.cross(HT_,H)
 if HW[1]>0: HW=-HW          # 엄지 방향(앞)
 if HT_[2]<0: HT_=-HT_       # 손등 방향(위)
 GL='4a494f'
-def glove(U,V,X,Y,Z): return mix(mix(flat(U,GL),hexc('65646c'),np.exp(-((U-.5)/.12)**2)*.55),hexc('2c2b30'),(1-sstep(0,.12,U))*.6+(1-sstep(0,.12,1-U))*.6)
-def w_hand(p):
-    p=fp(p); t=float(np.clip(((np.array([abs(p[0]),p[1],p[2]])-wr)@H+6)/10,0,1)); q=side(p); return norm({q+' Forearm':1-t,q+' Hand':t})
-BODY.tube([wr+H*t for t in (-8,3,13,21)],[HW*r for r in (11,10.5,13.5,12.5)],[HT_*r for r in (10,8.5,8.5,6.2)],8,(100,60),glove,w_hand,cap1=True,mirror=True,fin=True)
+# 손 뼈 위치 (기존 애니메이션과 맞춰야 하므로 바꾸지 않음). 값은 손목 기준 (손끝 방향 h, 엄지 쪽 w, 손등 쪽 t)
 FJ={}
-def finger(k,b,d,L,r):
-    d=d/np.linalg.norm(d); a=np.cross(d,HT_); a/=np.linalg.norm(a); t2=np.cross(a,d); FJ[k]=[b,b+d*L*.42,b+d*L*.72]
-    def wf(p):
-        p=fp(p); q=side(p); t=(np.array([abs(p[0]),p[1],p[2]])-b)@d/L; g=[q+' Hand',q+f' Finger{k}',q+f' Finger{k}1',q+f' Finger{k}2']
-        for i,(lo,hi) in enumerate(((-.05,.12),(.34,.5),(.64,.8))):
-            if t<hi: s=float(np.clip((t-lo)/(hi-lo),0,1)); return norm({g[i]:1-s,g[i+1]:s})
-        return norm({g[3]:1})
-    BODY.tube([b+d*L*t for t in (-.2,.42,.72,.96)],[a*r*m for m in (1,1.05,.98,.55)],[t2*r*m for m in (1,1.05,.98,.55)],6,(40,40),glove,wf,cap1=True,mirror=True,fin=True)
-for k,o,L,r in ((1,9,15.5,4.1),(2,3,17,4.2),(3,-3,16,4.1),(4,-8.8,13,3.7)): finger(k,wr+H*19+HW*o,H+HW*o*.012-HT_*.05,L,r)
-finger(0,wr+H*6+HW*9,H*.72+HW*.62-HT_*.35,16.5,4.6)
+def finger(k,b,d,L): d=d/np.linalg.norm(d); FJ[k]=[b,b+d*L*.42,b+d*L*.72]
+for k,o,L in ((1,9,15.5),(2,3,17),(3,-3,16),(4,-8.8,13)): finger(k,wr+H*19+HW*o,H+HW*o*.012-HT_*.05,L)
+finger(0,wr+H*6+HW*9,H*.72+HW*.62-HT_*.35,16.5)
+# 손: SD 유니티짱의 구조를 참고해 새로 만든 한 덩어리 메시 - 두툼한 손바닥, 가운데가 높은 손등 아치,
+# 손가락 사이에서 갈라져 끝으로 가늘어지며 안쪽으로 살짝 굽은 손가락, 손바닥 살에서 이어져 나오는 엄지
+def hand_mesh():
+    V=[]; Wt=[]; F=[]
+    def vt(h,w,t,wt): V.append(np.array([h,w,t],float)); Wt.append(wt); return len(V)-1
+    # 손바닥 고리: 손등 쪽 9점 + 손바닥 쪽 9점. 짝수 번째는 손가락 경계, 홀수 번째는 손가락 가운데
+    an=[rad(24+k*132/8) for k in range(9)]; R=[]
+    for h,cw,hw,tp,bt,wt in ((-8,0,10.6,9.6,9.8,{'Forearm':1}),(2,.2,10.8,9.4,10.2,{'Forearm':.25,'Hand':.75}),(9.5,.4,13.2,10.2,11.2,{'Hand':1}),(16.5,.4,14.4,10.2,9.4,{'Hand':1})):
+        R.append([[vt(h,cw+hw*math.cos(x),sg*(tp if sg>0 else bt)*math.sin(x)**.85,wt) for x in an] for sg in (1,-1)])
+    bw=(13.7,6.9,.1,-6.6,-12.9); kt=[]
+    for top in (1,0):
+        q=[]
+        for j in range(9):
+            if j%2: k=j//2+1; q.append(vt((21.3,22.6,21.8,19.4)[j//2],(bw[j//2]+bw[j//2+1])/2,((7.4,8.6,8.,6.) if top else (-5.2,-4.8,-4.8,-4.9))[j//2],{'Hand':.5,f'Finger{k}':.5}))
+            else:
+                i=j//2; nb=[k for k in (i,i+1) if 1<=k<=4]; d={'Hand':.6}; d.update({f'Finger{k}':.4/len(nb) for k in nb}); q.append(vt((20.5,23.6,24.,22.6,18.6)[i],bw[i],((3.8,5.2,5.8,4.6,2.6) if top else (-3.,-2.4,-2.2,-2.6,-3.2))[i],d))
+        kt.append(q)
+    R.append(kt)
+    def tube_to(L0,L1): n=len(L0); F.extend([L0[i],L0[(i+1)%n],L1[(i+1)%n],L1[i]] for i in range(n))
+    loop=lambda r:r[0]+r[1][::-1]   # 손등 0..8, 손바닥 8..0
+    for a_,b_ in zip(R,R[1:]): tube_to(loop(a_),loop(b_))
+    for k in range(1,5):
+        j=2*(k-1); base=[kt[0][j],kt[0][j+1],kt[0][j+2],kt[1][j+2],kt[1][j+1],kt[1][j]]
+        h1,h2,he=((25.9,30.4,35.6),(26.5,31.4,38.2),(26.1,30.7,36.4),(24.7,28.6,32.6))[k-1]; w0,w1=((10.5,12.0),(3.5,4.1),(-3.3,-4.0),(-9.9,-11.9))[k-1]; sz=(1,1.03,1,.9)[k-1]; t0=(1.5,2.2,1.9,.6)[k-1]
+        for h,q,rw,rt,wt in ((h1,.3,3.2,4.0,{f'Finger{k}':.5,f'Finger{k}1':.5}),(h2,.65,2.95,3.4,{f'Finger{k}1':.5,f'Finger{k}2':.5}),(he-1.3,.94,2.35,2.5,{f'Finger{k}2':1})):
+            w=w0+(w1-w0)*q; t=t0-4.6*q**1.5; nx=[vt(h+y*.25*q*rt,w+x*rw*sz,t+y*rt*sz,wt) for x,y in ((.84,.52),(0,1),(-.84,.52),(-.84,-.52),(0,-1),(.84,-.52))]; tube_to(base,nx); base=nx
+        c=vt(he-.2,w1,t0-4.7,{f'Finger{k}2':1}); F.extend([base[i],base[(i+1)%6],c] for i in range(6))
+    # 엄지: 손바닥 옆면의 면 네 개를 열고 그 둘레에서 뽑아 냄
+    r1,r2,r3=R[1],R[2],R[3]; hole={r2[1][0]}; F[:]=[f for f in F if not hole&set(f)]
+    lp=[r1[0][0],r1[1][0],r1[1][1],r2[1][1],r3[1][1],r3[1][0],r3[0][0],r2[0][0]]; C=[np.array(c,float) for c in ((10.5,13.2,-5.6),(15.6,16.0,-8.0),(20.0,17.4,-9.8),(21.4,17.6,-10.3))]
+    ax=C[2]-C[0]; ax/=np.linalg.norm(ax); u=np.array([0,0,1.])-ax*ax[2]; u/=np.linalg.norm(u); v=np.cross(ax,u); cen=np.mean([V[i] for i in lp],axis=0); th=np.unwrap([math.atan2((V[i]-cen)@v,(V[i]-cen)@u) for i in lp]); sg=np.sign(th[-1]-th[0]); ev=np.mean(th-sg*np.arange(8)*math.pi/4)+sg*np.arange(8)*math.pi/4
+    for i in lp: Wt[i]={'Hand':.8,'Finger0':.2} if Wt[i].get('Hand')==1 else Wt[i]
+    for c,r,wt in ((C[0],5.2,{'Finger0':.6,'Finger01':.4}),(C[1],4.3,{'Finger01':.5,'Finger02':.5}),(C[2],3.35,{'Finger02':1})): nx=[vt(*(c+r*(u*math.cos(x)+v*math.sin(x)*.92)),wt) for x in ev]; tube_to(lp,nx); lp=nx
+    c=vt(*C[3],{'Finger02':1}); F.extend([lp[i],lp[(i+1)%8],c] for i in range(8))
+    # 텍스처: 손등과 손바닥을 각각 위·아래에서 펼침
+    W0,H0,WS,HS_=23,-9,38,49
+    def pt(back):
+        def f(U,Q,X,Y,Z):
+            w=W0-U*WS; h=H0+Q*HS_; c=flat(U,GL); c=mix(c,hexc('36353b'),sstep(6,-4,h)*.6)
+            if back:
+                for x,y in zip((10.3,3.5,-3.2,-9.8),(21,22.4,21.6,19.2)): c=mix(c,hexc('6a6972'),np.exp(-((w-x)/2.3)**2-((h-y)/2.8)**2)*.6); c=mix(c,hexc('5b5a62'),np.exp(-((w-x*1.1)/1.2)**2)*sstep(25,28,h)*.5)
+                for x in (6.6,.1,-6.4): c=mix(c,hexc('2c2b30'),stroke(w,h,[(x*.72,8.5),(x,21)],[.2,.4])*.6)
+            else: c=mix(c,hexc('3b3a40'),np.exp(-((w-1)/7)**2-((h-13)/6)**2)*.55)
+            for x,y in ((6.9,23.6),(.1,24),(-6.6,22.6)): c=mix(c,hexc('2c2b30'),np.exp(-((w-x*1.05)/.9)**2)*sstep(y-2.5,y,h)*.75)
+            return c
+        return f
+    rg=[]
+    for back in (1,0): r=BODY.at.alloc(76,98); BODY.at.paint(r,np.zeros((2,2,3)),pt(back)); rg.append(r)
+    cf=np.mean(V,axis=0); UV=[]
+    for f in F:
+        P=[V[i] for i in f]; n=sum(np.cross(P[i]-P[0],P[i+1]-P[0]) for i in range(1,len(P)-1)); k=0 if np.mean([q[2] for q in P])>(-1.2 if np.mean([q[1] for q in P])<13 else -7) else 1
+        UV.append([BODY.at.uv(rg[k],min(.99,max(.01,(W0-q[1])/WS)),min(.99,max(.01,(q[0]-H0)/HS_))) for q in P])
+    Pw=[wr+H*q[0]+HW*q[1]+HT_*q[2] for q in V]; PA=np.array(Pw)
+    def wf(p):   # 좌표로 정점을 되찾아 정해 둔 가중치를 줌
+        q=side(p); f=fp(p); i=int(np.argmin(((PA-np.array([abs(f[0]),f[1],f[2]]))**2).sum(1))); return norm({q+' '+k:x for k,x in Wt[i].items()})
+    BODY.add([np.array([q[0],q[1],float(unz(q[2]))]) for q in Pw],F,UV,wf,mirror=True); print('TRIS hand',sum(len(f)-2 for f in F))
+hand_mesh()
 # 부츠
-# 부츠: 다리 중심선을 따라가는 12각 통 + 발. 끈 무늬는 둘레(U) 기준으로 그려 곡면을 따라감
-BT=[(z,)+leg_sec(z,m) for z,m in ((64,1.2),(53,1.2),(42,1.2),(31,1.3),(21,1.6))]+[(12,48.6,-.3,14.2,20.3),(5,48.2,-.8,14.2,20.9)]
+# 부츠: 다리 중심선을 따라가는 12각 통 + 발. 밑창·몸통·끈·접힌 단은 이웃한 고리를 똑같이 맞춰 한 덩어리로 붙음. 끈 무늬는 둘레(U) 기준으로 그려 곡면을 따라감
+BT=[(z,)+leg_sec(z,m) for z,m in ((56.5,1.2),(50,1.2),(42,1.2),(31,1.3),(21,1.6))]+[(12,48.6,-.3,14.2,20.3),(5,48.2,-.8,14.2,20.9)]
 def paint_boot(U,V,X,Y,Z):
     Zf=fz(Z); x=(U-.5)*2*math.pi*19; f=(np.abs(x)<22)*1.; c=flat(U,'6b4c47'); c=mix(c,hexc('80605a'),np.exp(-((x-15)/4)**2)*(Zf>34)*.5); c=mix(c,hexc('553934'),sstep(.30,.36,np.abs(U-.5))*.45)
     c=mix(c,hexc('5a3d38'),((np.abs(x)<8)&(Zf>33))*.7); zs=np.linspace(56,33,5)
@@ -587,11 +729,11 @@ def paint_boot(U,V,X,Y,Z):
     c=mix(c,hexc('35221f'),ln(Y+15,.5)*(Zf>7)*(Zf<24)); c=mix(c,hexc('8d6b63'),np.exp(-((X-46)/5)**2-((Zf-18)/3.5)**2)*(Y<-17)*.7)
     return mix(c,hexc('35221f'),sstep(8,7,Zf)*.8)
 BODY.grid([el(*b,12) for b in BT],(300,240),paint_boot,w_leg,closed=True,mirror=True,fin=True)
-BODY.grid([el(z,48.2,-.8,r,ry,12) for z,r,ry in ((5.3,14.2,20.9),(5.3,15.2,22),(0,15.2,22))],(120,24),dark('41302d'),w_leg,closed=True,cap1=True,mirror=True,fin=True)
+BODY.grid([el(z,48.2,-.8,r,ry,12) for z,r,ry in ((5,14.2,20.9),(5,15.2,22),(0,15.2,22))],(120,24),dark('41302d'),w_leg,closed=True,cap1=True,mirror=True,fin=True)
 def cuffb(U,V,X,Y,Z): return mix(mix(flat(U,'6f504a'),hexc('86645d'),np.exp(-((V-.45)/.15)**2)*.5),hexc('2e1d1b'),1-sstep(.02,.1,np.minimum(V,1-V)))
 def band(L): return [el(z,*leg_sec(z,m),12) for z,m in L]
-BODY.grid(band(((69,-1),(76,1.6),(75.5,2.8),(64,2.4))),(160,30),cuffb,w_leg,closed=True,mirror=True,fin=True)
-BODY.grid(band(((67.5,1.4),(67,3),(57,2.8),(56.5,0))),(160,36),cuffb,w_leg,closed=True,mirror=True,fin=True)
+BODY.grid(band(((69,-1),(76,1.6),(75.5,2.8),(67,2.2))),(160,30),cuffb,w_leg,closed=True,mirror=True,fin=True)
+BODY.grid(band(((67,2.2),(66.6,3),(57,2.8),(56.5,1.2))),(160,36),cuffb,w_leg,closed=True,mirror=True,fin=True)
 _c=leg_sec(62,0)
 box(BODY,(_c[0]+_c[2]+2.5,_c[1],float(unz(62))),(0,-1,0),Z_,X_,3.4,6.5,2,'93847f',w_leg,mirror=True,taper=.85)
 
@@ -617,6 +759,13 @@ hz=np.array([h[0] for h in HU][::-1],float); hv=np.array([h[1:] for h in HU][::-
 # 사용자가 칠한 초록 바깥선 = 머리 외곽선. 정면 반폭과 뒤통수 깊이를 높이별로 옮김 (가닥 두께만큼 안쪽)
 _gz=[309,318,330,345,360,375,390,405,420,435,450,465,474,484,493,501]
 hv[:,0]=np.interp(hz,_gz,[66,77,87,92,93,91,88,83.5,78,73.5,69,63.5,59,49,36,0]); hv[:,2]=np.interp(hz,_gz,[72,87,96,100.5,102,101,98.5,95.5,92.5,89.5,84,75,66,53,39.5,0])
+def pchip(x,y,X):   # 단조 3차 보간: 표의 값은 지나가되 꺾이지 않고, 튀어 오르지도 않음
+    h=np.diff(x); d=np.diff(y)/h; m=np.zeros(len(x)); m[0],m[-1]=d[0],d[-1]
+    for i in range(1,len(x)-1):
+        if d[i-1]*d[i]>0: w1,w2=2*h[i]+h[i-1],h[i]+2*h[i-1]; m[i]=(w1+w2)/(w1/d[i-1]+w2/d[i])
+    i=np.clip(np.searchsorted(x,X,'right')-1,0,len(h)-1); t=(X-x[i])/h[i]
+    return (2*t**3-3*t*t+1)*y[i]+(t**3-2*t*t+t)*h[i]*m[i]+(3*t*t-2*t**3)*y[i+1]+(t**3-t*t)*h[i]*m[i+1]
+_hz=np.linspace(hz[0],hz[-1],385); hv=np.stack([pchip(hz,hv[:,k],_hz) for k in range(3)],1); hz=_hz
 def hull(a,z,off=0.):
     W,D,B=[float(np.interp(z,hz,hv[:,k])) for k in range(3)]; p=ring(W,D,B,a,z); n=np.array([p[0]/90**2,p[1]/90**2,max(0,z-410)/95**2]); n/=np.linalg.norm(n)+1e-9
     return p+np.array([0,YC,0])+n*off
@@ -645,16 +794,35 @@ for z,W,D,B in [h for h in HU if h[0] in (493,474,450,420,405)]:
         d=(math.pi-ae)*np.sign(s)*abs(s)**1.12; a=math.pi+d; jj=len(row)-NC//2; g=math.exp(-(d/.2)**2); k=1-(.025+.03*q)*g*q0-(.022*q0 if jj%2==0 else 0)
         dz=q**5*((9 if jj%2==0 else -5)+(5 if jj==0 else 0)+(-3 if abs(jj) in (3,4) else 0)); p=ring(W*k,D*k,B*k,a,z+dz); p[1]+=YC; row.append(p)
     cp_.append(row)
-CROW=cp_[-1]; cp_=dens(cp_,((0,NC//2,NC),(NC//2,NC,NC)),9)
+CROW=cp_[-1]; cp_=dens(cp_,((0,NC//2,NC),(NC//2,NC,NC)),17)
 CR=cp_[0][:2*NC]; cc=np.mean(CR,axis=0); GN=8; G=[[None]*(GN+1) for _ in range(GN+1)]
 for c in range(GN+1): G[0][c]=CR[(c-4)%32]; G[GN][c]=CR[20-c]
 for q in range(GN+1): G[q][GN]=CR[4+q]; G[q][0]=CR[(28-q)%32]
 for q in range(1,GN):
     for c in range(1,GN):
         u,v=c/GN,q/GN; p=G[0][c]*(1-v)+G[GN][c]*v+G[q][0]*(1-u)+G[q][GN]*u-(G[0][0]*(1-u)*(1-v)+G[0][GN]*u*(1-v)+G[GN][0]*(1-u)*v+G[GN][GN]*u*v)
-        rr=np.hypot((p[0]-cc[0])/37,(p[1]-cc[1])/38.2); p=p.copy(); p[2]=493+8*max(0,1-rr**2); G[q][c]=p
+        rr=np.hypot((p[0]-cc[0])/37,(p[1]-cc[1])/38.2); p=p.copy(); p[2]=493+8.5*max(0,1-rr**2.5); G[q][c]=p
 HAIR.grid(G,(60,40),lambda U,V,X,Y,Z:mix(flat(U,HC),hexc(HD_),np.exp(-(X/1.6)**2)*sstep(12,30,Y)*.8),w_head,flip=False,fin=True)
-HAIR.grid(cp_,(512,200),cap_paint,w_head,fin=True)
+# 가닥 뿌리: 정수리 바로 아래 첫 줄의 앞쪽 면(0~7열과 25~32열)을 비우고, 그 칸마다 앞머리·옆머리 가닥을 바로 이음 -> 머리 전체가 한 덩어리
+# 가닥에 덮이는 머리 표면은 안으로 내려, 그 외곽선이 가닥 위로 비치지 않게 함 (양 끝 쪽 열과 7번째 줄부터는 원래 위치)
+def sunk(i,c):
+    k=5.*float(sstep(6.1,4.5,min(c,32-c)))*float(sstep(7,3,i))*(i>0); q=cp_[i][c]; n=np.array([q[0],q[1]-YC,max(0,q[2]-440)]); return q-n/np.linalg.norm(n)*k
+CPS=[[sunk(i,c) for c in range(33)] for i in range(len(cp_))]
+HAIR.grid(CPS,(512,200),cap_paint,w_head,fin=True,skip=lambda l,i,j:i==0 and (j<=6 or j>=25))
+def col_ang(c): q=cp_[1][c%32]; return math.degrees(math.atan2(q[0],YC-q[1]))
+def anchor(c):   # 이웃한 두 가닥이 함께 쓰는 뿌리 점 (좌우 대칭)
+    if c%32>16: q=anchor(32-c%32); return q*np.array([-1,1,1])
+    if c%32==7: return np.array(cp_[1][7],float)   # 맨 바깥은 남은 머리 표면의 점을 그대로 써서 턱이 생기지 않음
+    return hull(rad(col_ang(c)),cp_[1][c%32][2]-.5,.5)
+def collar(root,ring,m):   # 정수리 가장자리와 가닥의 첫 줄을 이음. 이웃한 가닥은 뿌리 점(anchor)을 공유해 빈틈없이 이어짐
+    a,b=root; cs=list(range(a,b+(1 if b>a else -1),1 if b>a else -1)); n=len(cs)
+    for sg in ((1,-1) if m else (1,)):
+        ix=[c if sg>0 else 32-c for c in cs]; V=[cp_[0][c] for c in ix]+[np.array([q[0]*sg,q[1],q[2]]) for q in ring]; F=[]; i=j=0; ua=np.linspace(0,1,n); ub=(0,.22,.5,.78,1)
+        while i<n-1 or j<4:
+            if j==4 or i<n-1 and ua[i+1]+ua[i]<ub[j+1]+ub[j]: F.append([i,n+j,i+1]); i+=1
+            else: F.append([i,n+j,n+j+1]); j+=1
+        if sum(np.cross(V[f[1]]-V[f[0]],V[f[2]]-V[f[0]])@(V[f[0]]-np.array([0,YC,V[f[0]][2]-10])) for f in F[:n+3])<0: F=[f[::-1] for f in F]
+        rg=HAIR.at.alloc(12,12); HAIR.at.paint(rg,np.zeros((2,2,3)),dark(HC)); HAIR.add([np.array([v[0],v[1],float(unz(v[2]))]) for v in V],F,[[HAIR.at.uv(rg,.5,.5)]*3 for _ in F],w_head,flip=False)
 # 두피 밑바탕: 가닥 사이로 속이 비어 보이지 않게 함
 def outward(P,c):
     i,j=len(P)//2,len(P[0])//2; n=np.cross(P[i][j+1]-P[i][j],P[i+1][j]-P[i][j]); return n@(P[i][j]-c)>0
@@ -680,7 +848,7 @@ for c in range(HN+IN+1):
 cols.append(cols[0]); P=[]
 for t in (0,.2,.4,.6,.8,1): P.append([(1-t)**3*a+3*(1-t)**2*t*b+3*(1-t)*t*t*c+t**3*d for a,b,c,d in cols])
 nn_=np.cross(P[2][5]-P[2][4],P[3][4]-P[2][4]); fl=nn_@(P[2][4]-np.array([20,YC,370]))<0
-P=dens([[(1-t)**3*a+3*(1-t)**2*t*b+3*(1-t)*t*t*c+t**3*d for a,b,c,d in cols] for t in np.linspace(0,1,10)],((0,HN,2*HN),(HN,HN+IN+1,IN+1)),10)
+P=dens([[(1-t)**3*a+3*(1-t)**2*t*b+3*(1-t)*t*t*c+t**3*d for a,b,c,d in cols] for t in np.linspace(0,1,14)],((0,HN,2*HN),(HN,HN+IN+1,IN+1)),14)
 if fl: P=[r[::-1] for r in P]
 def lobe_paint(U,V,X,Y,Z):
     if fl: U=1-U
@@ -688,28 +856,33 @@ def lobe_paint(U,V,X,Y,Z):
     return mix(c,hexc('4a302c'),(j>.5)*.85)
 HAIR.grid(P,(330,230),lobe_paint,w_braid,closed=True,cap1=True,flip=False,mirror=True,fin=True)
 for sg in (1,-1):   # 캡 앞 가장자리를 두피 쪽으로 접은 안쪽 면
-    zs=(450,420,405); e=[hull(sg*ae_(z),z) for z in zs]; ks=[float(np.interp(z,[314,335,360],[.40,.60,.70])) for z in zs]
+    e=[cp_[i][0 if sg>0 else -1] for i in range(8,17)]; ks=[float(np.interp(p[2],[314,335,360],[.40,.60,.70])) for p in e]
     R=[e,[np.array([p[0]*k,YC+(p[1]-YC)*k,p[2]]) for p,k in zip(e,ks)]]
     if np.cross(R[0][2]-R[0][1],R[1][1]-R[0][1])[1]>0: R=[R[1],R[0]]
     HAIR.grid(R,(40,20),dark('5a3e3a'),w_head,flip=False,fin=True)
-def spike(left,right,tip,n=9,h=5.,lift=2.5,m=False,size=(54,150),seed=0.,ln0=.12,eb=-.35,tuck=0.):
+def spike(left,right,tip,n=9,h=5.,lift=2.5,m=False,size=(54,150),seed=0.,ln0=.12,eb=-.35,tuck=0.,root=None):
+    if root:   # 뿌리를 머리의 빈 칸 앞에 맞춤
+        ca,cb=[col_ang(c) for c in root]; zr=cp_[1][root[0]%32][2]-.5; left,right=list(left),list(right)
+        for l_,g in ((left,ca),(right,cb)): l_[0]=(g,zr) if len(l_[0])==2 else tuple(hull(rad(g),zr,.5))
     # 좌/우 경계 곡선 (각도, 높이) 사이를 사각 3열로 채우고 끝은 삼각형으로 모음. 이웃 가닥과 경계 곡선을 공유
     L=catmull(list(left)+[tip],n); R=catmull(list(right)+[tip],n); P=[]
     for i in range(n):
-        s=i/(n-1); lf=lift*float(sstep(0,.75,s))-4*max(0,1-s*3.5)-tuck*float(sstep(.45,1,s)); hh=h*(.3+.7*float(sstep(0,.7,s)))*(1 if s<.7 else 1-((s-.7)/.3)**2*.6); row=[]
+        s=i/(n-1); sk=0 if root else 4*max(0,1-s*3.5); lf=lift*float(sstep(0,.75,s))-sk+(.5*max(0,1-s*2.5) if root else 0)-tuck*float(sstep(.45,1,s)); hh=h*((.1 if root else .3)+(.9 if root else .7)*float(sstep(0,.7,s)))*(1 if s<.7 else 1-((s-.7)/.3)**2*.6); row=[]
         for u,b in ((0,eb),(.22,.52),(.5,.9),(.78,.52),(1,eb)):
             q_=L[i]*(1-u)+R[i]*u; o_=hh*b if i<n-1 else 0
             if len(q_)==2: row.append(hull(rad(q_[0]),q_[1],lf+o_))
             else:
-                pa,pr=[[f_(q[0],YC-q[1]) for q in (L[i],R[i])] for f_ in (math.atan2,math.hypot)]; a_=pa[0]*(1-u)+pa[1]*u; r_=pr[0]*(1-u)+pr[1]*u; q_=np.array([r_*math.sin(a_),YC-r_*math.cos(a_),q_[2]]); w_=np.array([q_[0]/90**2,(q_[1]-YC)/90**2,max(0,q_[2]-410)/95**2]); row.append(q_+w_/np.linalg.norm(w_)*(o_-4*max(0,1-s*3.5)))
+                pa,pr=[[f_(q[0],YC-q[1]) for q in (L[i],R[i])] for f_ in (math.atan2,math.hypot)]; a_=pa[0]*(1-u)+pa[1]*u; r_=pr[0]*(1-u)+pr[1]*u; q_=np.array([r_*math.sin(a_),YC-r_*math.cos(a_),q_[2]]); w_=np.array([q_[0]/90**2,(q_[1]-YC)/90**2,max(0,q_[2]-410)/95**2]); row.append(q_+w_/np.linalg.norm(w_)*(o_-sk-(3.5*float(sstep(.75,.3,s)) if root and root[0]==7 and u==0 and i>0 else 3.5*float(sstep(.6,.25,s)) if root==(2,3) and u==1 and i>0 else 0)))   # 맨 뒤 가닥과 얼굴 옆 가닥의 뒤쪽 가장자리는 머리 표면에 묻어 틈을 없앰
+        if root and i==0: row[0],row[4]=anchor(root[0]),anchor(root[1])
         row.append(row[0].copy()); P.append(row)
+    if root: collar(root,P[0][:5],m)
     def pt(U,V,X,Y,Z):
         c=hcol(U,V,X,Y,Z); u=U*5; u=np.where(u<4,u/2,u-2); e=np.minimum(u,np.abs(u-2)); c=mix(c,hexc('3f2826'),(1-sstep(.03,.22,e))*sstep(ln0,ln0+.25,V)*.85)
         c=mix(c,hexc('5b3d39'),np.exp(-((u-1.25-seed-.5*(V-.5))/.09)**2)*.5*sstep(.3,.55,V)); return mix(c,hexc('4d3331'),(u>2)*.85)
     i=n//2; p=P[i]; rv=np.cross(p[3]-p[1],P[i+1][1]-p[1])@(p[1]-np.array([0,YC,p[1][2]-10]))<0; P=[z_[::-1] for z_ in P] if rv else P
-    HAIR.grid(P,size,(lambda U,V,X,Y,Z:pt(1-U,V,X,Y,Z)) if rv else pt,w_head,closed=True,flip=False,mirror=m,fin=True)
+    HAIR.grid(P,size,(lambda U,V,X,Y,Z:pt(1-U,V,X,Y,Z)) if rv else pt,w_head,closed=True,flip=False,mirror=m,fin=True,skip=(lambda l,i,j:i<n*.3 and j==(0 if rv else 4)) if root else None)   # 머리에 붙는 뿌리 쪽 뒷면은 만들지 않음
 # 앞머리: 사용자가 그린 선 기준. 양옆으로 쓸리는 가닥 둘 + 가운데 큰 덩어리 둘
-def lk(l,r,tip,n=6,h=6.,lift=4.,m=False,size=(70,190),seed=0.,ln0=.25,eb=-.3,tuck=0.): spike(l,r,tip,n,h,lift,m,size,seed,ln0,eb,tuck)
+def lk(l,r,tip,n=6,h=6.,lift=4.,m=False,size=(70,190),seed=0.,ln0=.25,eb=-.3,tuck=0.,root=None): spike(l,r,tip,n,h,lift,m,size,seed,ln0,eb,tuck,root)
 # 세 구역: 뒷머리(캡+갈래) -> 옆머리를 먼저 얼굴 옆선까지 깔고 -> 앞머리를 그 위에 도톰하게 겹침
 # 사용자가 정면 그림에 칠한 모양(파랑 옆머리, 빨강 앞머리)을 정면 x, 높이 z 로 옮긴 좌표
 def fa(x,z,off):   # 정면에서 x 로 보이는 각도
@@ -728,10 +901,10 @@ def hy(y,z,o):   # 머리 곡면 위에서 앞뒤 위치가 y 인 점
     for _ in range(26):
         m=(lo+hi)/2; lo,hi=(m,hi) if hull(rad(m),z,o)[1]<y else (lo,m)
     return tuple(hull(rad(lo),z,o))
-SN=[hy(-6,489,1),hy(0,470,2),hy(9,446,3),hy(18,424,4)]
-SU=[hy(8,489,1),hy(14,470,5),hy(23,448,8),hy(35,431,9)]; SL=[h3(26,490,1),h3(41,470,3),hy(-17,438,0),hy(-3,402,-3),hy(7,381,3),hy(28,372,6)]
-lk(SN+[hy(27,398,5),hy(37,382,6.5)],SL,hy(55,369,9),10,5.,0,True)
-lk(SU,SN,hy(50,417,11),9,5.,0,True)
+SN=[hy(-6,489,-1),hy(0,470,.5),hy(9,446,3),hy(18,424,4)]
+SU=[hy(8,489,-1),hy(14,470,1.5),hy(23,448,6),hy(35,431,9)]; SL=[h3(26,490,1),h3(41,470,3),hy(-17,438,0),hy(-3,402,-3),hy(7,381,3),hy(28,372,6)]
+lk(SN+[hy(27,398,5),hy(37,382,6.5)],SL,hy(55,369,9),14,5.,0,True,root=(5,3))
+lk(SU,SN,hy(50,417,11),13,5.,0,True,root=(7,5))
 # 옆머리 1번: 사용자가 측면·정면·비스듬한 앞모습 세 방향에 그린 주황 모양 기준 (뒤쪽 선)
 _z=lambda z,t:float(np.interp(z,[q[0] for q in t],[q[1] for q in t]))
 S1X=[(313.5,44.2),(322,55.2),(336,65.9),(357,72.9),(379,75.6),(403,76.2),(424.5,74.4),(444,68.9),(462,59.8)]      # 정면에서 x
@@ -743,12 +916,12 @@ def s1(z):   # 세 그림이 조금씩 달라 오차가 고르게 나뉘는 위�
 SIx=lambda z:float(np.interp(z,[329,345,370,394,418,446,469,491],[47.5,50.6,52.5,51.5,44,38,31,12]))
 SI=[h3(fa(SIx(z),z,3),z,3) for z in (491,472,452,430,406,382,360,344,331)]
 SO=[h3(36,490,5)]+[s1(z) for z in (466,446,424,400,376,354,336,322)]
-lk(SI,SO,(44,-57,312.5),15,5.5,0,True)
+lk(SI,SO,(44,-57,312.5),15,5.5,0,True,root=(2,3))
 BL=[([(-22,490),(-42,468),(-51,444),(-53,418),(-53,400)],[(-6,490),(-13,468),(-19,446),(-25,425),(-37,401)],(-53.5,385),7.6),
     ([(-9,490),(-17,468),(-22,446),(-25,425),(-12,398)],[(3,490),(4,468),(3,444),(1,416),(4.5,396)],(8,384),8.6),
     ([(0,490),(1,468),(0,444),(1,414),(22,391)],[(16,490),(30,468),(38,444),(41,405),(45,390)],(47,376),9.4),
     ([(13,490),(26,468),(34,444),(41,402),(48,393)],[(22,490),(42,468),(51,444),(55,418),(55.5,400)],(55.5,384),7.6)]
-for k_,(l_,r_,t_,lf_) in enumerate(BL): lk(fl_(l_,lf_),fl_(r_,lf_),fl_([t_],lf_)[0],10,6.,lf_,size=(84,180),seed=(-.2,.1,0,.2)[k_],tuck=8.)
+for k_,(l_,r_,t_,lf_) in enumerate(BL): lk(fl_(l_,lf_),fl_(r_,lf_),fl_([t_],lf_)[0],14,6.,lf_,size=(84,180),seed=(-.2,.1,0,.2)[k_],tuck=8.,root=((30,31),(31,32),(0,1),(1,2))[k_])
 # 땋은 머리
 
 path=catmull(BP,80); L=[0]
@@ -832,15 +1005,17 @@ for pt in (BODY,FACE,HAIR):
         if len(h)<len(g) or h in seen: continue
         seen.add(h); nf.append(g); nu.append(u)
     pt.v,pt.w,pt.f,pt.uv=nv,nw,nf,nu
-    im=bpy.data.images.new('SDWitch_'+pt.name,pt.at.n,pt.at.n); px=np.ones((pt.at.n,pt.at.n,4),dtype=np.float32); px[...,:3]=pt.at.img[::-1]; im.pixels.foreach_set(px.ravel())
+    N_=pt.at.n*pt.at.K; im=bpy.data.images.new('SDWitch_'+pt.name,N_,N_); px=np.ones((N_,N_,4),dtype=np.float32); px[...,:3]=pt.at.img[::-1]; im.pixels.foreach_set(px.ravel())
     im.filepath_raw=os.path.join(OUT,f'SDWitch_{pt.name}.png'); im.file_format='PNG'; im.save()
     me=bpy.data.meshes.new('SDWitch_'+pt.name); me.from_pydata([tuple(arm.matrix_world.inverted()@Vector(p*S)) for p in pt.v],[],pt.f); ul=me.uv_layers.new(name='UVMap')
     assert len(me.polygons)==len(pt.f)
     for pl,u in zip(me.polygons,pt.uv):
         pl.use_smooth=True
         for li,x in zip(pl.loop_indices,u): ul.data[li].uv=x
-    me.use_auto_smooth=True; me.auto_smooth_angle=rad(80 if pt.name=='Hair' else 62)
-    mat=bpy.data.materials.new('SDWitch_'+pt.name); mat.use_nodes=True; nt=mat.node_tree; tx=nt.nodes.new('ShaderNodeTexImage'); tx.image=im; bs=nt.nodes['Principled BSDF']; bs.inputs['Roughness'].default_value=1; bs.inputs['Specular'].default_value=0; nt.links.new(tx.outputs[0],bs.inputs['Base Color']); mat.use_backface_culling=True
+    sa=rad(80 if pt.name=='Hair' else 62)
+    if hasattr(me,'use_auto_smooth'): me.use_auto_smooth=True; me.auto_smooth_angle=sa
+    else: me.set_sharp_from_angle(angle=sa)   # Blender 4.1+
+    mat=bpy.data.materials.new('SDWitch_'+pt.name); mat.use_nodes=True; nt=mat.node_tree; tx=nt.nodes.new('ShaderNodeTexImage'); tx.image=im; bs=nt.nodes['Principled BSDF']; bs.inputs['Roughness'].default_value=1; bs.inputs['Specular' if 'Specular' in bs.inputs else 'Specular IOR Level'].default_value=0; nt.links.new(tx.outputs[0],bs.inputs['Base Color']); mat.use_backface_culling=True
     me.materials.append(mat); o=bpy.data.objects.new('SDWitch_'+pt.name,me); bpy.context.scene.collection.objects.link(o)
     for i,w in enumerate(pt.w):
         assert abs(sum(w.values())-1)<1e-3 and len(w)<=4,(pt.name,w)
